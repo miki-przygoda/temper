@@ -2,6 +2,10 @@
 
 Each release's full record is in `docs/temper/<version>/` (spec, plan, log and PR body), and the design changes are the amendments in `docs/specs/2026-10-24-temper-design.md`.
 
+## 0.4.1 (29 Nov 2026)
+
+- **The baseline tip is never read from free text.** The build's baseline step reports the commit it gated, and a baseline agent that put prose in that field made the workflow block with `tip-mismatch`, costing a relaunch each time. The reported tip now counts only as a full sha (trimmed, lowercased; 40 or 64 hex). Anything else is treated as no tip reported and ignored, and the agent's own git comparison and gate result decide. A full sha that differs from the launch's tip still blocks as `tip-mismatch`. The prompt asks for the sha alone (#14).
+
 ## 0.4.0 (6 Nov 2026)
 
 Every addition is opt-in. With none of the new fields, every prompt and schema is byte-identical to the previous commit's, so runs in flight keep their resume caches. One thing changes with no field: blocked entries gain `cause`. Upgrade between runs.
