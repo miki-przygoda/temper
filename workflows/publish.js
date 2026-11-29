@@ -1362,7 +1362,7 @@ function baselinePrompt(args) {
   const gate = args.gates.baseline ?? args.gates.quick;
   return `${withRules(args, [
     `You check the tip of \`${args.branch}\` for epic ${args.epic}, before any of its tasks start.`,
-    `1. Run \`git rev-parse ${args.branch}\` and report the full sha it prints as tip. It must be the same commit as \`git rev-parse ${args.tip}\`. When it isn't, run nothing else, and return status "done" with that tip, passed false, exit_status 1, failed [] and log_path "".`,
+    `1. Run \`git rev-parse ${args.branch}\` and report the full 40-character sha it prints as tip: only that sha, no other text in that field. It must be the same commit as \`git rev-parse ${args.tip}\`. When it isn't, run nothing else, and return status "done" with that tip, passed false, exit_status 1, failed [] and log_path "".`,
     `2. Run the gate in your throwaway worktree, detached at \`${args.tip}\`: \`${gate}\`. Save its whole output to \`${worktreesDir(args)}.baseline.log\`, outside that worktree, replacing any earlier log, and report that path as the log path.`,
     throwawayText(args, 'baseline', true),
     'Treat this gate as a quick gate for the flaky rule, if there is one below. A failure here is not yours to fix or explain.',

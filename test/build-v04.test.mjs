@@ -323,14 +323,27 @@ test('a green claim with a failing exit status is red', async () => {
 });
 
 test('a tip mismatch blocks before any implementer, whatever the gate says', async () => {
-  for (const tip of ['0000000000000000000000000000000000000000', 'not a sha', '']) {
+  for (const tip of ['0000000000000000000000000000000000000000', 'ABCDEF0123456789ABCDEF0123456789ABCDEF01', ` ${'1'.repeat(40)}\n`]) {
     const { result, calls } = await run(launch(), { baseline: { status: 'done', passed: true, exit_status: 0, log_path: 'b.log', failed: [], tip } });
     assert.deepEqual(labels(calls), ['baseline'], tip);
     assert.equal(result.blocked[0].id, 'baseline');
     assert.equal(result.blocked[0].cause, 'tip-mismatch');
+    assert.match(result.blocked[0].reason, /full sha that differs from this launch's tip/);
   }
   const short = await run(launch({ tip: TIP.slice(0, 7) }));
   assert.equal(short.result.status, 'mvp', 'a short args.tip matches the full sha the agent reports');
+});
+
+test('a tip that is prose, empty or not a full sha is no tip reported, and never a mismatch', async () => {
+  for (const tip of ["the baseline gate passed on the epic's current head", '', TIP.slice(0, 7), `${TIP}x`, 'HEAD']) {
+    const { result, calls } = await run(launch(), { baseline: { status: 'done', passed: true, exit_status: 0, log_path: 'b.log', failed: [], tip } });
+    assert.equal(result.status, 'mvp', JSON.stringify(tip));
+    assert.equal(labels(calls)[1], 'impl:a', JSON.stringify(tip));
+  }
+  const red = await run(launch(), { baseline: { status: 'done', passed: false, exit_status: 1, log_path: 'b.log', failed: [], tip: 'prose' } });
+  assert.equal(red.result.blocked[0].cause, 'base-red', 'the gate result still counts');
+  const upper = await run(launch(), { baseline: { status: 'done', passed: true, exit_status: 0, log_path: 'b.log', failed: [], tip: ` ${TIP.toUpperCase()} ` } });
+  assert.equal(upper.result.status, 'mvp', 'a full sha matches case-insensitively, trimmed');
 });
 
 test('a dead or blocked baseline agent blocks under its id', async () => {

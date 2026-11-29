@@ -158,6 +158,13 @@ function mergeBlocked(id, merge) {
 // matches the full sha the agent reports.
 const sameSha = (a, b) => isSha(a) && isSha(b) && (a.startsWith(b) || b.startsWith(a));
 
+// The tip an agent reported, as a lowercase full sha (40 hex, or 64 for SHA-256), or '' when it is anything
+// else: free text never counts as a commit id, so prose in the field is "no tip reported", not a mismatch.
+function fullShaOf(v) {
+  const t = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  return /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(t) ? t : '';
+}
+
 // The tip check (baseline: launch). Returns a blocked build result, or null when the tip is green.
 async function runBaseline(doneNow) {
   const r = await agent(baselinePrompt(args), { schema: BASELINE_SCHEMA, label: 'baseline', phase: 'Waves' });
@@ -165,9 +172,13 @@ async function runBaseline(doneNow) {
   if (r === null || r === undefined) return phaseBlocked('baseline', NOTHING, doneNow, 'nothing');
   const reason = phaseBlockedReason(r);
   if (reason !== null) return phaseBlocked('baseline', reason, doneNow);
-  if (!sameSha(r.tip, args.tip)) {
-    return phaseBlocked('baseline', `the branch tip is ${quoted(r.tip)}, and this launch was for ${args.tip}`, doneNow, 'tip-mismatch');
+  // The agent's own step 1 compares the tip with git; its report is only a cross-check, and only a full sha
+  // counts. A valid sha that differs from this launch's tip blocks; anything else is no tip reported.
+  const reported = fullShaOf(r.tip);
+  if (reported !== '' && !sameSha(reported, args.tip)) {
+    return phaseBlocked('baseline', `the branch tip is ${reported}, a full sha that differs from this launch's tip ${args.tip}`, doneNow, 'tip-mismatch');
   }
+  if (reported === '') log('baseline: the agent reported no full sha as tip; its text is ignored');
   if (r.passed !== true || r.exit_status !== 0) {
     return phaseBlocked('baseline', `the gate failed on tip ${args.tip} (exit status ${r.exit_status}): failed ${arr(r.failed).join(', ') || 'none named'}; log ${r.log_path}`, doneNow, 'base-red');
   }
