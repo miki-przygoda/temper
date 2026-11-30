@@ -25,25 +25,25 @@ Run it once for each branch, with its worktree when it has one, and with one `--
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/cleanup_check.py" <repo> <branch> --worktree <path> --epic-branch <epic branch> --disposable 'target/' --disposable 'node_modules/'
 ```
 
-Pass the epic's branch (from `epics.md`) as `--epic-branch`, also over ssh and with `--detached`. An epic rebased onto the default branch before it merged leaves task branches whose commits are on no remote; the check accepts one as merged when every commit on it has a patch-id equivalent on the default branch, or, once the epic itself is merged, when each leftover commit (conflicts resolved in the rebase) has its changes in the default branch's files. Anything else is refused, with the reason per branch.
+Pass the epic's branch (from `epics.md`) as `--epic-branch` in every form below. An epic rebased onto the default branch before it merged leaves task branches whose commits are on no remote. The check accepts one as merged when it has no merge commit and every commit on it has a patch-id equivalent on the default branch (`how: patch-id`), or, once the epic's own ref is on the default branch, when `git merge-tree --write-tree` of the branch into the default branch changes nothing (`how: merge-tree`, git 2.38+). Anything else is refused, with the reason per branch.
 
 Leave out `--worktree` for a branch without a worktree, and `--disposable` when the `disposable:` line is empty. Single-quote each pattern so no shell expands it; over ssh the host's shell reads the line again, so wrap each one once more, as `"'target/'"`. For a worktree on an ssh host, run the same script there, fed on stdin, against the host's clone, with the same `--disposable` options. Run it with `python3 -I` (isolated mode), so a `json.py` or `subprocess.py` in the host's login directory, or a `PYTHONPATH` there, can't replace a standard module inside the check that decides what is deleted:
 
 ```
-ssh <host> python3 -I - <host repo> <branch> --worktree <path> --disposable "'target/'" < "${CLAUDE_PLUGIN_ROOT}/scripts/cleanup_check.py"
+ssh <host> python3 -I - <host repo> <branch> --worktree <path> --epic-branch <epic branch> --disposable "'target/'" < "${CLAUDE_PLUGIN_ROOT}/scripts/cleanup_check.py"
 ```
 
 For each detached worktree, run the detached form instead, with the same `--disposable` options, locally or over ssh:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/cleanup_check.py" <repo> --detached --worktree <path> --disposable 'node_modules/'
-ssh <host> python3 -I - <host repo> --detached --worktree <path> --disposable "'target/'" < "${CLAUDE_PLUGIN_ROOT}/scripts/cleanup_check.py"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/cleanup_check.py" <repo> --detached --worktree <path> --epic-branch <epic branch> --disposable 'node_modules/'
+ssh <host> python3 -I - <host repo> --detached --worktree <path> --epic-branch <epic branch> --disposable "'target/'" < "${CLAUDE_PLUGIN_ROOT}/scripts/cleanup_check.py"
 ```
 
 Never pin a detached worktree to a temporary branch to check it: `--detached` checks it as it is.
 
-It fetches the remote first, then prints `{"ok": bool, "reasons": [...]}`:
-- **exit 0:** the branch is reachable from the remote's default branch, or matches its own remote ref (for `--detached`, the HEAD is reachable from a branch of the remote), and the worktree has nothing uncommitted or untracked, and no ignored file (`git status --porcelain --ignored --untracked-files=all`) except those matching a `disposable` pattern, because `git worktree remove` deletes ignored files. It is safe to delete.
+It fetches the remote first, then prints `{"ok": bool, "reasons": [...]}` (plus `"tip"` and `"how"` when it accepted a branch by `patch-id` or `merge-tree`):
+- **exit 0:** the branch is reachable from the remote's default branch (`ancestor`), is equivalent to work on it by patch id or merge-tree (see above), or matches its own remote ref (for `--detached`, the HEAD is reachable from a branch of the remote), and the worktree has nothing uncommitted or untracked, and no ignored file (`git status --porcelain --ignored --untracked-files=all`) except those matching a `disposable` pattern, because `git worktree remove` deletes ignored files. It is safe to delete.
 - **exit 1:** not safe. Nothing is deleted for that branch or its worktree. Show the user the `reasons` as they are.
 
 Any other exit status, a crash, or output you can't parse counts as exit 1.
@@ -52,7 +52,7 @@ Any other exit status, a crash, or output you can't parse counts as exit 1.
 
 In this order:
 1. For a branch whose check exited 0, `git worktree remove <path>` for its worktree (on the host over ssh for an ssh worktree). Never pass `--force`.
-2. Then `git branch -d <branch>`. Never `-D`. If `-d` refuses, stop for that branch and tell the user. (A branch the check accepted by patch id or by content isn't an ancestor of anything, so `-d` refuses it; that is the one case where the user may choose `-D` after seeing the check's exit 0. Never choose it yourself.)
+2. Then `git branch -d <branch>`. Never `-D`. If `-d` refuses, stop for that branch and tell the user. (A branch accepted by `patch-id` or `merge-tree` is an ancestor of nothing, so `-d` refuses it. Do not use `-D` yourself. Offer the user `git update-ref -d refs/heads/<branch> <tip>` with the check's `tip`, which refuses if the branch moved since; only their answer for that branch counts, and an earlier or standing "clean everything up" is not it.)
 3. For a detached worktree whose check exited 0, `git worktree remove <path>` (on the host over ssh for an ssh worktree), never `--force`. There is no branch to delete. A detached worktree is removed only on exit 0.
 4. When every worktree under the host's `<root>/<epic>/` has passed and been removed, delete that per-epic build directory on the host with `rmdir`, which fails unless it is empty. Run, in order: `ssh <host> 'rmdir <root>/<epic>/tmp'` when `<root>/<epic>/tmp` exists, then `ssh <host> 'rmdir <root>/<epic>'` (amendment A8). If any worktree under it failed its check, nothing is deleted there. Never delete it recursively: if `rmdir` refuses, something other than a passed worktree is still in it, so leave it and tell the user. The host clone lies outside it (A7) and is never deleted.
 5. When every worktree of the epic has passed and been removed, delete the epic's baseline log with `rm -f`, on the host over ssh for an ssh host: `.temper/worktrees/<epic>.baseline.log`, or `<root>/<epic>.baseline.log`. It is a gate's log and holds no work.

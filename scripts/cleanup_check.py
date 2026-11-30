@@ -13,10 +13,11 @@ and reachable from the remote's default branch or any other `<remote>/*` branch,
 is clean as above.
 
 A branch or HEAD also counts as on the remote when it was rebased onto the default branch
-before it merged: every commit on it has a patch-id equivalent there (`git cherry` shows no
-`+`), or, with `--epic-branch` and the epic merged (its branch, or a commit naming it, is on
-the default branch), each leftover commit (its conflicts were resolved in the rebase) has its
-added lines present, and removed lines gone, in the default branch's files.
+before it merged, and has no merge commit past it: every commit on it has a patch-id
+equivalent there (`git cherry` shows no `+`), or, with `--epic-branch` and the epic merged (its
+ref, not an ancestor of the commit judged, is on the default branch), `git merge-tree
+--write-tree` of it into the default branch leaves the default branch's tree unchanged (git
+2.38+). When accepted by patch-id or merge-tree, the output also carries the judged `tip` and `how`.
 
 The check deletes nothing. A usage error is exit 1 with a reason, never argparse's exit 2.
 
@@ -28,6 +29,7 @@ import argparse
 import fnmatch
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -169,96 +171,83 @@ def _unmatched(repo, head, target_ref):
     return [ln[2:].strip() for ln in proc.stdout.splitlines() if ln.startswith('+ ')]
 
 
-def _epic_merged(repo, epic_branch, remote, target_ref):
-    """Is the epic itself on the target? Its branch (local or remote) is an ancestor of it or
-    patch-id equivalent to it, or a commit on the target names the branch."""
+def _epic_merged(repo, epic_branch, remote, target_ref, head):
+    """Is the epic itself on the target? Only its refs count (local or remote): the tip is an
+    ancestor of the target or patch-id equivalent to it. A tip that is an ancestor of the
+    commit being judged proves nothing (a stale ref at the fork point), so it never counts.
+    Commit messages are never read."""
     if not epic_branch:
         return False
     for ref in (f'refs/remotes/{remote}/{epic_branch}', f'refs/heads/{epic_branch}'):
         tip = _rev(repo, ref)
         if tip is None:
             continue
+        if _git(repo, 'merge-base', '--is-ancestor', tip, head).returncode == 0:
+            continue
         if _git(repo, 'merge-base', '--is-ancestor', tip, target_ref).returncode == 0:
             return True
         if _unmatched(repo, tip, target_ref) == []:
             return True
-    name = ''.join('\\' + c if not c.isalnum() and c not in '/_-' else c for c in epic_branch)
-    proc = _git(repo, 'log', '-E', '-n', '1', '--format=%H',
-                f'--grep=(^|[^A-Za-z0-9._/-]){name}($|[^A-Za-z0-9._/-])', target_ref)
-    return proc.returncode == 0 and bool(proc.stdout.strip())
+    return False
 
 
-def _commit_contained(repo, commit, target_ref):
-    """Are one commit's changes already in the target's files? Every file it touches must exist
-    at the target (or be absent there when the commit deleted it), every line it adds must be
-    present in that file, and no line it removes may remain (unless it also adds it). Binary
-    files must be identical."""
-    names = _git(repo, 'diff-tree', '-r', '--no-renames', '--no-commit-id', '--name-status',
-                 '-z', '--root', commit)
-    if names.returncode != 0:
+def _merge_tree_supported(repo):
+    proc = _git(repo, '--version')
+    m = re.search(r'(\d+)\.(\d+)', proc.stdout)
+    return bool(m) and (int(m.group(1)), int(m.group(2))) >= (2, 38)
+
+
+def _changes_nothing(repo, head, target_ref):
+    """Does git's own 3-way merge of <head> into the target leave the target's tree as it is?
+    True only on exit 0 and a printed tree equal to the target's: every change on <head> is
+    already there, mode changes, line endings and ordering included."""
+    proc = _git(repo, 'merge-tree', '--write-tree', target_ref, head)
+    if proc.returncode != 0 or not proc.stdout.strip():
         return False
-    toks = names.stdout.split('\0')
-    files = [(toks[i], toks[i + 1]) for i in range(0, len(toks) - 1, 2)]
-    for status, path in files:
-        at_target = _git(repo, 'cat-file', 'blob', f'{target_ref}:{path}')
-        if status == 'D':
-            if at_target.returncode == 0:
-                return False
-            continue
-        if at_target.returncode != 0:
-            return False
-        mine = _git(repo, 'cat-file', 'blob', f'{commit}:{path}')
-        if mine.stdout == at_target.stdout:
-            continue
-        diff = _git(repo, 'show', '--format=', '--no-renames', '--no-color', '-U0', commit,
-                    '--', path)
-        if diff.returncode != 0 or 'Binary files' in diff.stdout or 'GIT binary patch' in diff.stdout:
-            return False
-        have = set(at_target.stdout.split('\n'))
-        added, removed = set(), set()
-        for ln in diff.stdout.split('\n'):
-            if ln.startswith('+') and not ln.startswith('+++'):
-                added.add(ln[1:])
-            elif ln.startswith('-') and not ln.startswith('---'):
-                removed.add(ln[1:])
-        if not added <= have or (removed - added) & have:
-            return False
-    return True
+    tree = proc.stdout.split('\n', 1)[0].strip()
+    return tree == _git(repo, 'rev-parse', f'{target_ref}^{{tree}}').stdout.strip()
 
 
 def _on_target(repo, head, remote, default, epic_merged):
     """(ok, how) for a commit that may have been rebased onto the target before it merged.
 
-    Accepted when (a) it is an ancestor of the target; (b) every commit on it has a patch-id
-    equivalent on the target; or (c) the epic is merged and each commit left over by (b),
-    typically one whose conflicts were resolved during the rebase, has its changes contained
-    in the target's files. Anything else is not on the target.
+    Accepted when (a) it is an ancestor of the target ('ancestor'); or, with no merge commit
+    between the target and it, (b) every commit on it has a patch-id equivalent on the target
+    ('patch-id'); or (c) the epic is merged and git's merge of it into the target changes
+    nothing ('merge-tree', for commits whose conflicts were resolved in a rebase). Anything
+    else is not on the target.
     """
     if default is None or head is None:
         return (False, None)
     target_ref = f'refs/remotes/{default}'
     if _git(repo, 'merge-base', '--is-ancestor', head, target_ref).returncode == 0:
         return (True, 'ancestor')
+    merges = _git(repo, 'rev-list', '--merges', f'{target_ref}..{head}')
+    if merges.returncode != 0 or merges.stdout.strip():
+        return (False, None)  # `git cherry` cannot see merge commits
     left = _unmatched(repo, head, target_ref)
     if left is None:
         return (False, None)
     if not left:
         return (True, 'patch-id')
-    if epic_merged(target_ref) and all(_commit_contained(repo, c, target_ref) for c in left):
-        return (True, 'epic-merged')
+    if (epic_merged(target_ref, head) and _merge_tree_supported(repo)
+            and _changes_nothing(repo, head, target_ref)):
+        return (True, 'merge-tree')
     return (False, None)
 
 
-def _check_branch(repo, branch, worktree, remote, disposable, epic_branch=None):
+def _check_branch(repo, branch, worktree, remote, disposable, epic_branch=None, info=None):
     reasons = []
-    epic_merged_for = lambda target_ref: _epic_merged(repo, epic_branch, remote, target_ref)  # noqa: E731
+    epic_merged_for = lambda target_ref, head: _epic_merged(repo, epic_branch, remote, target_ref, head)  # noqa: E731
 
     tip = _rev(repo, f'refs/heads/{branch}')
     if tip is None:
         reasons.append(f'branch {branch} not found in {repo}')
     else:
         default = _default_branch(repo, remote)
-        merged, _how = _on_target(repo, tip, remote, default, epic_merged_for)
+        merged, how = _on_target(repo, tip, remote, default, epic_merged_for)
+        if info is not None and how in ('patch-id', 'merge-tree'):
+            info.update(tip=tip, how=how)
         pushed = _rev(repo, f'refs/remotes/{remote}/{branch}') == tip
         if not (merged or pushed):
             where = default if default is not None else f'{remote} (no default branch found)'
@@ -287,14 +276,15 @@ def _check_branch(repo, branch, worktree, remote, disposable, epic_branch=None):
                 shown = head[:12] if head else '(none)'
                 reasons.append(
                     f'worktree {worktree} HEAD {shown} is not on {remote}: it is not reachable '
-                    f'from {default or "its default branch"} or {remote}/{branch}'
+                    f'from {default or "its default branch"} or {remote}/{branch}, and the work on it '
+                    f'has no patch-id or merge-tree equivalent on the default branch'
                 )
             reasons += _status_reasons(worktree, disposable)
 
     return reasons
 
 
-def _check_detached(repo, worktree, remote, disposable, epic_branch=None):
+def _check_detached(repo, worktree, remote, disposable, epic_branch=None, info=None):
     if not _worktree_of(repo, worktree):
         return [f'{worktree} is not a worktree of {repo}; not deleting']
     reasons = []
@@ -306,11 +296,14 @@ def _check_detached(repo, worktree, remote, disposable, epic_branch=None):
     default = _default_branch(repo, remote)
     refs = [f'refs/remotes/{default}'] if default is not None else []
     refs += [ref for ref in _remote_branches(repo, remote) if ref not in refs]
-    epic_merged_for = lambda target_ref: _epic_merged(repo, epic_branch, remote, target_ref)  # noqa: E731
+    epic_merged_for = lambda target_ref, head: _epic_merged(repo, epic_branch, remote, target_ref, head)  # noqa: E731
+    on_target = _on_target(repo, head, remote, default, epic_merged_for)
+    if info is not None and on_target[1] in ('patch-id', 'merge-tree'):
+        info.update(tip=head, how=on_target[1])
     if head is None or not (
             any(_git(repo, 'merge-base', '--is-ancestor', head, ref).returncode == 0
                 for ref in refs)
-            or _on_target(repo, head, remote, default, epic_merged_for)[0]):
+            or on_target[0]):
         shown = head[:12] if head else '(none)'
         reasons.append(
             f'worktree {worktree} HEAD {shown} is not on {remote}: it is not reachable '
@@ -332,7 +325,7 @@ def _usage_error(branch, worktree, detached):
 
 
 def check(repo: str, branch=None, worktree=None, remote: str = 'origin', fetch: bool = True,
-          disposable=(), detached: bool = False, epic_branch=None):
+          disposable=(), detached: bool = False, epic_branch=None, info=None):
     """Return (ok, reasons). Every failed condition adds one reason. Deletes nothing."""
     usage = _usage_error(branch, worktree, detached)
     if usage is not None:
@@ -346,9 +339,9 @@ def check(repo: str, branch=None, worktree=None, remote: str = 'origin', fetch: 
             return (False, [f'could not fetch {remote}; not deleting'])
 
     if detached:
-        reasons = _check_detached(repo, worktree, remote, disposable, epic_branch)
+        reasons = _check_detached(repo, worktree, remote, disposable, epic_branch, info)
     else:
-        reasons = _check_branch(repo, branch, worktree, remote, disposable, epic_branch)
+        reasons = _check_branch(repo, branch, worktree, remote, disposable, epic_branch, info)
     return (not reasons, reasons)
 
 
@@ -383,13 +376,15 @@ def main(argv=None) -> int:
         print(json.dumps({'ok': False, 'reasons': [f'usage: {exc}']}))
         return 1
     try:
+        info = {}
         ok, reasons = check(opts.repo, opts.branch, worktree=opts.worktree,
                             remote=opts.remote, fetch=opts.fetch,
                             disposable=opts.disposable, detached=opts.detached,
-                            epic_branch=opts.epic_branch)
+                            epic_branch=opts.epic_branch, info=info)
     except Exception as exc:  # any surprise means "not safe"
+        info = {}
         ok, reasons = False, [f'cleanup check failed: {exc}; not deleting']
-    print(json.dumps({'ok': ok, 'reasons': reasons}))
+    print(json.dumps({'ok': ok, 'reasons': reasons, **info}))
     return 0 if ok else 1
 
 

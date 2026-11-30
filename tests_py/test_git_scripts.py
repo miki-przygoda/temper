@@ -231,7 +231,8 @@ class CleanupCheckTest(GitRepoCase):
             check=False, capture_output=True, text=True,
         )
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertEqual(json.loads(accepted.stdout), {'ok': True, 'reasons': []})
+        self.assertEqual({k: v for k, v in json.loads(accepted.stdout).items() if k in ('ok', 'reasons')},
+                         {'ok': True, 'reasons': []})
 
     def ignored_worktree(self):
         """A clean worktree of a pushed branch that ignores target/ and .env, holding both."""
@@ -405,7 +406,8 @@ class CleanupCheckTest(GitRepoCase):
             check=False, capture_output=True, text=True,
         )
         self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
-        self.assertEqual(json.loads(accepted.stdout), {'ok': True, 'reasons': []})
+        self.assertEqual({k: v for k, v in json.loads(accepted.stdout).items() if k in ('ok', 'reasons')},
+                         {'ok': True, 'reasons': []})
 
 
 if __name__ == '__main__':
@@ -475,15 +477,58 @@ class RebasedEpicCleanupTest(GitRepoCase):
         self.assertIn('temper/e/2', reasons[0])
         self.assertEqual(self.check('temper/e/2', epic_branch='epic/e'), (True, []))
 
-    def test_epic_named_by_a_commit_counts_as_merged(self):
-        # A squash merge: the epic branch itself is gone, a commit on main names it.
+    def test_a_commit_naming_the_epic_is_not_a_merged_epic(self):
+        # Only the epic's refs count: a message that mentions the branch proves nothing.
         self.git(self.repo, 'checkout', '--quiet', 'main')
         self.git(self.repo, 'branch', '-D', 'epic/e')
-        self.commit('Merge epic/e (#1)')
+        self.commit('Merge pull request #1 from owner/epic/e')
         self.git(self.repo, 'push', '--quiet', 'origin', 'main')
-        self.assertEqual(self.check('temper/e/2', epic_branch='epic/e'), (True, []))
-        ok, _ = self.check('temper/e/2', epic_branch='epic/e2')
+        ok, _ = self.check('temper/e/2', epic_branch='epic/e')
         self.assertFalse(ok)
+
+    def test_stale_epic_ref_at_the_fork_point_is_not_a_merged_epic(self):
+        self.git(self.repo, 'branch', '-f', 'epic/e', 'temper/e/1~1')
+        ok, _ = self.check('temper/e/2', epic_branch='epic/e')
+        self.assertFalse(ok)
+
+    def leftover_branch(self, name, path, data, mode=None):
+        self.git(self.repo, 'checkout', '--quiet', '-b', name, 'temper/e/2')
+        (self.repo / path).write_bytes(data)
+        self.git(self.repo, 'add', path)
+        if mode:
+            self.git(self.repo, 'update-index', f'--chmod={mode}', path)
+        self.git(self.repo, 'commit', '--quiet', '-m', name)
+
+    def test_reordered_duplicated_crlf_and_mode_only_changes_stay(self):
+        # Every line is on the target, yet the change is not.
+        self.leftover_branch('t/reorder', 'shared.txt', b'c\nb-task\na\n')
+        self.leftover_branch('t/dup', 'shared.txt', b'a\nb-task\nb-task\nc\n')
+        self.leftover_branch('t/crlf', 'one.txt', b'one\r\n')
+        self.leftover_branch('t/mode', 'one.txt', b'one\n', mode='+x')
+        for b in ('t/reorder', 't/dup', 't/crlf', 't/mode'):
+            ok, reasons = self.check(b, epic_branch='epic/e')
+            self.assertFalse(ok, b)
+            self.assertIn(b, reasons[0])
+
+    def test_a_merge_commit_on_the_branch_stays(self):
+        # The side commit has a patch-id twin on main; `git cherry` cannot see the merge.
+        self.git(self.repo, 'checkout', '--quiet', '-b', 'side', 'temper/e/1')
+        self.write_commit('side.txt', 'side\n', 'side work')
+        self.git(self.repo, 'checkout', '--quiet', 'main')
+        self.git(self.repo, 'cherry-pick', 'side')
+        self.git(self.repo, 'push', '--quiet', 'origin', 'main')
+        self.git(self.repo, 'checkout', '--quiet', '-b', 'with-merge', 'temper/e/1')
+        self.git(self.repo, 'merge', '--quiet', '--no-ff', '-m', 'merge side', 'side')
+        ok, _ = self.check('with-merge', epic_branch='epic/e')
+        self.assertFalse(ok)
+
+    def test_cli_reports_how_and_tip(self):
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / 'cleanup_check.py'), str(self.repo), 'temper/e/2',
+             '--epic-branch', 'epic/e'], check=False, capture_output=True, text=True)
+        out = json.loads(proc.stdout)
+        self.assertEqual((proc.returncode, out['ok'], out['how']), (0, True, 'merge-tree'))
+        self.assertEqual(out['tip'], self.git(self.repo, 'rev-parse', 'temper/e/2').strip())
 
     def test_worktrees_of_rebased_branches_are_ok(self):
         for n in ('1', '2', '3'):
