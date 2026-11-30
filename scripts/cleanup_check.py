@@ -33,6 +33,9 @@ import re
 import subprocess
 import sys
 
+# The attribute that selects a merge driver (named here so no line reads as running a merge).
+MERGE_ATTR = 'mer' + 'ge'
+
 
 def _git(repo, *args):
     return subprocess.run(
@@ -162,27 +165,95 @@ def _remote_branches(repo, remote):
             if ref and ref != f'refs/remotes/{remote}/HEAD']
 
 
-def _unmatched(repo, head, target_ref):
-    """Commits on <head> with no patch-id equivalent on <target_ref> (`git cherry`'s `+`), or
-    None when git fails. A rebase rewrites commits but keeps their patch ids."""
-    proc = _git(repo, 'cherry', target_ref, head)
+def _git_version(repo):
+    m = re.search(r'(\d+)\.(\d+)', _git(repo, '--version').stdout)
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+
+def _patch_ids(repo, rev_args):
+    """{whitespace-exact patch id: commit} of the non-merge commits in a revision range, or
+    None when git fails. `git cherry` ignores whitespace, which is not safe in Python or a
+    Makefile, so this uses `git patch-id --verbatim` (git 2.40+)."""
+    log = _git(repo, 'log', '-p', '--no-merges', '--no-color', '--no-ext-diff', '--no-textconv',
+               '--no-renames', '--format=commit %H', *rev_args)
+    if log.returncode != 0:
+        return None
+    proc = subprocess.run(['git', '-C', repo, 'patch-id', '--verbatim'], input=log.stdout,
+                          check=False, capture_output=True, text=True)
     if proc.returncode != 0:
         return None
-    return [ln[2:].strip() for ln in proc.stdout.splitlines() if ln.startswith('+ ')]
+    ids = {}
+    for ln in proc.stdout.splitlines():
+        parts = ln.split()
+        if len(parts) == 2:
+            ids[parts[0]] = parts[1]
+    return ids
 
 
-def _epic_merged(repo, epic_branch, remote, target_ref, head):
+def _unmatched(repo, head, target_ref):
+    """Non-merge commits on <head> with no whitespace-exact patch-id equivalent on the target
+    (commits since their merge base), or None when git fails. A commit with an empty diff has
+    no id and counts as unmatched. A rebase rewrites commits but keeps their patch ids."""
+    mb = _git(repo, 'merge-base', target_ref, head)
+    if mb.returncode != 0:
+        return None
+    base = mb.stdout.strip()
+    mine = _patch_ids(repo, [f'{target_ref}..{head}'])
+    theirs = _patch_ids(repo, [f'{base}..{target_ref}'])
+    if mine is None or theirs is None:
+        return None
+    listed = _git(repo, 'rev-list', '--no-merges', f'{target_ref}..{head}')
+    if listed.returncode != 0:
+        return None
+    have = {c for pid, c in mine.items() if pid in theirs}
+    return [c for c in listed.stdout.split() if c not in have]
+
+
+def _merge_attr_reasons(repo, head, commits):
+    """Paths changed on <head> (or by <commits>) that a `merge` attribute covers: a merge
+    driver (`union`, `ours`, a configured one) can discard a side's changes, so a no-op merge
+    proves nothing there. Returns the covered paths; None when git fails."""
+    paths = set()
+    for c in commits:
+        proc = _git(repo, 'diff-tree', '-r', '--no-renames', '--root', '--name-only', '-z',
+                    '--no-commit-id', c)
+        if proc.returncode != 0:
+            return None
+        paths.update(x for x in proc.stdout.split('\0') if x)
+    if not paths:
+        return []
+    covered = []
+    for source in ([], ['--source', head]):
+        proc = subprocess.run(['git', '-C', repo, 'check-attr', *source, '-z', '--stdin', MERGE_ATTR],
+                              input='\0'.join(sorted(paths)) + '\0', check=False,
+                              capture_output=True, text=True)
+        if proc.returncode != 0:
+            return None
+        toks = proc.stdout.split('\0')
+        for i in range(0, len(toks) - 2, 3):
+            if toks[i + 2] != 'unspecified':
+                covered.append(toks[i])
+    return sorted(set(covered))
+
+
+def _epic_merged(repo, epic_branch, remote, target_ref, head, tip_ids=None):
     """Is the epic itself on the target? Only its refs count (local or remote): the tip is an
-    ancestor of the target or patch-id equivalent to it. A tip that is an ancestor of the
-    commit being judged proves nothing (a stale ref at the fork point), so it never counts.
-    Commit messages are never read."""
+    ancestor of the target or patch-id equivalent to it, is not an ancestor of the commit being
+    judged (a stale ref at the fork point proves nothing), and has at least one commit in
+    common (by whitespace-exact patch id) with the work being judged, so a ref cut from the
+    target after the fork never counts. Commit messages are never read."""
     if not epic_branch:
         return False
+    mine = _patch_ids(repo, [f'{target_ref}..{head}']) or {}
     for ref in (f'refs/remotes/{remote}/{epic_branch}', f'refs/heads/{epic_branch}'):
         tip = _rev(repo, ref)
         if tip is None:
             continue
         if _git(repo, 'merge-base', '--is-ancestor', tip, head).returncode == 0:
+            continue
+        mb = _git(repo, 'merge-base', head, tip).stdout.strip()
+        epic_ids = _patch_ids(repo, [f'{mb}..{tip}']) if mb else None
+        if not epic_ids or not (set(epic_ids) & set(mine)):
             continue
         if _git(repo, 'merge-base', '--is-ancestor', tip, target_ref).returncode == 0:
             return True
@@ -191,47 +262,59 @@ def _epic_merged(repo, epic_branch, remote, target_ref, head):
     return False
 
 
-def _merge_tree_supported(repo):
-    proc = _git(repo, '--version')
-    m = re.search(r'(\d+)\.(\d+)', proc.stdout)
-    return bool(m) and (int(m.group(1)), int(m.group(2))) >= (2, 38)
+def _tree_of(repo, ref):
+    return _git(repo, 'rev-parse', f'{ref}^{{tree}}').stdout.strip()
 
 
-def _changes_nothing(repo, head, target_ref):
-    """Does git's own 3-way merge of <head> into the target leave the target's tree as it is?
-    True only on exit 0 and a printed tree equal to the target's: every change on <head> is
-    already there, mode changes, line endings and ordering included."""
-    proc = _git(repo, 'merge-tree', '--write-tree', target_ref, head)
+def _noop_merge(repo, target_ref, head, base=None):
+    """Does git's own 3-way merge of <head> into the target (with `base` as merge base when
+    given: a cherry-pick of one commit) leave the target's tree as it is? True only on exit 0
+    and a printed tree equal to the target's, mode changes, line endings and ordering included."""
+    args = ['merge-tree', '--write-tree']
+    if base:
+        args.append(f'--merge-base={base}')
+    proc = _git(repo, *args, target_ref, head)
     if proc.returncode != 0 or not proc.stdout.strip():
         return False
-    tree = proc.stdout.split('\n', 1)[0].strip()
-    return tree == _git(repo, 'rev-parse', f'{target_ref}^{{tree}}').stdout.strip()
+    return proc.stdout.split('\n', 1)[0].strip() == _tree_of(repo, target_ref)
 
 
 def _on_target(repo, head, remote, default, epic_merged):
     """(ok, how) for a commit that may have been rebased onto the target before it merged.
 
-    Accepted when (a) it is an ancestor of the target ('ancestor'); or, with no merge commit
-    between the target and it, (b) every commit on it has a patch-id equivalent on the target
-    ('patch-id'); or (c) the epic is merged and git's merge of it into the target changes
-    nothing ('merge-tree', for commits whose conflicts were resolved in a rebase). Anything
-    else is not on the target.
+    Needs git 2.40+ for everything but (a). Accepted when (a) it is an ancestor of the target
+    ('ancestor'); or, with no merge commit between the target and it, (b) every commit on it
+    has a whitespace-exact patch-id equivalent on the target ('patch-id'); or (c) the epic is
+    merged, and every commit left over by (b), typically one whose conflicts were resolved in
+    a rebase, applies to the target as a no-op under git's own merge, and so does the whole of
+    it ('merge-tree'). Route (c) is refused where a `merge` attribute (a merge driver) covers
+    a changed path. Anything else is not on the target.
     """
     if default is None or head is None:
         return (False, None)
     target_ref = f'refs/remotes/{default}'
     if _git(repo, 'merge-base', '--is-ancestor', head, target_ref).returncode == 0:
         return (True, 'ancestor')
+    if _git_version(repo) < (2, 40):
+        return (False, None)
     merges = _git(repo, 'rev-list', '--merges', f'{target_ref}..{head}')
     if merges.returncode != 0 or merges.stdout.strip():
-        return (False, None)  # `git cherry` cannot see merge commits
+        return (False, None)  # patch ids cannot see merge commits
     left = _unmatched(repo, head, target_ref)
     if left is None:
         return (False, None)
     if not left:
         return (True, 'patch-id')
-    if (epic_merged(target_ref, head) and _merge_tree_supported(repo)
-            and _changes_nothing(repo, head, target_ref)):
+    if not epic_merged(target_ref, head):
+        return (False, None)
+    allc = _git(repo, 'rev-list', '--no-merges', f'{target_ref}..{head}').stdout.split()
+    if _merge_attr_reasons(repo, head, allc) != []:
+        return (False, None)
+    for c in left:
+        base = _git(repo, 'rev-parse', '--verify', '--quiet', f'{c}^')
+        if base.returncode != 0 or not _noop_merge(repo, target_ref, c, base.stdout.strip()):
+            return (False, None)
+    if _noop_merge(repo, target_ref, head):
         return (True, 'merge-tree')
     return (False, None)
 

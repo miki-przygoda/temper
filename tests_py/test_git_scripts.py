@@ -566,3 +566,78 @@ class RebasedEpicCleanupTest(GitRepoCase):
                                  epic_branch='epic/e')
         self.assertFalse(ok)
         self.assertTrue(any('uncommitted' in r for r in reasons), reasons)
+
+
+class UnsafeEquivalenceCleanupTest(GitRepoCase):
+    """Work that looks landed but is not: each case must be refused."""
+
+    def setUp(self):
+        super().setUp()
+        (self.repo / 'f.txt').write_text('a\nb\nc\n', encoding='utf-8')
+        self.git(self.repo, 'add', 'f.txt')
+        self.git(self.repo, 'commit', '--quiet', '-m', 'base')
+        self.git(self.repo, 'push', '--quiet', 'origin', 'main')
+
+    def put(self, path, text, subject):
+        (self.repo / path).write_text(text, encoding='utf-8')
+        self.git(self.repo, 'add', path)
+        self.git(self.repo, 'commit', '--quiet', '-m', subject)
+
+    def land_via_epic(self, task):
+        """Cherry-pick the task's tip onto an epic branch and merge it into main."""
+        self.git(self.repo, 'checkout', '--quiet', '-b', 'epic', 'main')
+        self.git(self.repo, 'cherry-pick', task)
+        self.git(self.repo, 'checkout', '--quiet', 'main')
+        self.git(self.repo, 'merge', '--quiet', '--no-ff', '-m', 'merge epic', 'epic')
+        self.git(self.repo, 'push', '--quiet', 'origin', 'main', 'epic')
+
+    def refused(self, branch='task'):
+        ok, reasons = cleanup_check.check(str(self.repo), branch, fetch=True,
+                                          epic_branch='epic')
+        self.assertFalse(ok)
+        self.assertIn(branch, reasons[0])
+
+    def test_a_later_revert_of_landed_work_stays(self):
+        self.git(self.repo, 'checkout', '--quiet', '-b', 'task')
+        self.put('x.txt', 'X\n', 'add x')
+        self.git(self.repo, 'checkout', '--quiet', 'main')
+        self.put('o.txt', 'o\n', 'other')
+        self.land_via_epic('task')
+        self.git(self.repo, 'checkout', '--quiet', 'task')
+        self.git(self.repo, 'rm', '--quiet', 'x.txt')
+        self.git(self.repo, 'commit', '--quiet', '-m', 'remove x')
+        self.refused()
+
+    def test_a_merge_driver_attribute_stays(self):
+        self.put('.gitattributes', 'CHANGELOG.md merge=union\n', 'attrs')
+        self.put('CHANGELOG.md', '# log\n- one\n- old\n', 'log')
+        self.git(self.repo, 'push', '--quiet', 'origin', 'main')
+        self.git(self.repo, 'checkout', '--quiet', '-b', 'task')
+        self.put('x.txt', 'X\n', 'add x')
+        self.git(self.repo, 'checkout', '--quiet', 'main')
+        self.put('CHANGELOG.md', '# log\n- one\n- old\n- two\n', 'main log')
+        self.land_via_epic('task')
+        self.git(self.repo, 'checkout', '--quiet', 'task')
+        self.put('CHANGELOG.md', '# log\n- one\n', 'drop old entry')
+        self.refused()
+
+    def test_whitespace_only_difference_is_not_equivalent(self):
+        self.put('p.py', 'def f(x):\n    if x:\n        a()\n    b()\n', 'py')
+        self.git(self.repo, 'push', '--quiet', 'origin', 'main')
+        self.git(self.repo, 'checkout', '--quiet', '-b', 'task')
+        self.put('p.py', 'def f(x):\n    if x:\n        a()\n        c()\n    b()\n', 'c in if')
+        self.git(self.repo, 'checkout', '--quiet', 'main')
+        self.put('p.py', 'def f(x):\n    if x:\n        a()\n    c()\n    b()\n', 'c wrongly')
+        self.git(self.repo, 'push', '--quiet', 'origin', 'main')
+        ok, reasons = cleanup_check.check(str(self.repo), 'task', fetch=True)
+        self.assertFalse(ok)
+
+    def test_epic_ref_cut_from_the_target_after_the_fork_does_not_count(self):
+        self.git(self.repo, 'checkout', '--quiet', '-b', 'task')
+        self.put('f.txt', 'a\nb-task\nc\n', 'task')
+        self.git(self.repo, 'checkout', '--quiet', 'main')
+        self.put('f.txt', 'a\nb-main\nc\n', 'main moves')
+        self.git(self.repo, 'push', '--quiet', 'origin', 'main')
+        self.git(self.repo, 'branch', 'epic', 'main')
+        ok, _ = cleanup_check.check(str(self.repo), 'task', fetch=True, epic_branch='epic')
+        self.assertFalse(ok)
