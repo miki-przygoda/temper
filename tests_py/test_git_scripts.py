@@ -410,3 +410,114 @@ class CleanupCheckTest(GitRepoCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RebasedEpicCleanupTest(GitRepoCase):
+    """An epic rebased onto main before it merged: its task branches keep the pre-rebase
+    commits, which are on no remote."""
+
+    def write_commit(self, name, text, subject):
+        (self.repo / name).write_text(text, encoding='utf-8')
+        self.git(self.repo, 'add', name)
+        self.git(self.repo, 'commit', '--quiet', '-m', subject)
+
+    def setUp(self):
+        super().setUp()
+        self.write_commit('shared.txt', 'a\nb\nc\n', 'shared file')
+        self.git(self.repo, 'push', '--quiet', 'origin', 'main')
+        self.git(self.repo, 'checkout', '--quiet', '-b', 'epic/e')
+        self.git(self.repo, 'checkout', '--quiet', '-b', 'temper/e/1')
+        self.write_commit('one.txt', 'one\n', 'task one')
+        self.git(self.repo, 'checkout', '--quiet', 'epic/e')
+        self.git(self.repo, 'merge', '--quiet', '--ff-only', 'temper/e/1')
+        self.git(self.repo, 'checkout', '--quiet', '-b', 'temper/e/2')
+        self.write_commit('shared.txt', 'a\nb-task\nc\n', 'task two')
+        self.git(self.repo, 'checkout', '--quiet', 'epic/e')
+        self.git(self.repo, 'merge', '--quiet', '--ff-only', 'temper/e/2')
+        self.git(self.repo, 'checkout', '--quiet', '-b', 'temper/e/3', 'epic/e')
+        self.write_commit('three.txt', 'three\n', 'task three')
+        self.git(self.repo, 'checkout', '--quiet', 'epic/e')
+        self.git(self.repo, 'merge', '--quiet', '--ff-only', 'temper/e/3')
+        # main moves on, and touches the line task two changed.
+        self.git(self.repo, 'checkout', '--quiet', 'main')
+        self.write_commit('shared.txt', 'a\nb-main\nc\n', 'main moves')
+        self.git(self.repo, 'push', '--quiet', 'origin', 'main')
+        # Rebase the epic onto main; task two's commit conflicts and is resolved by hand.
+        self.git(self.repo, 'checkout', '--quiet', 'epic/e')
+        proc = subprocess.run(['git', '-C', str(self.repo), '-c', 'user.name=t',
+                               '-c', 'user.email=t@t', 'rebase', 'main'],
+                              check=False, capture_output=True, text=True)
+        self.assertNotEqual(proc.returncode, 0, 'the rebase should stop on a conflict')
+        (self.repo / 'shared.txt').write_text('a\nb-task\nc\n', encoding='utf-8')
+        self.git(self.repo, 'add', 'shared.txt')
+        env = dict(os.environ, GIT_EDITOR='true')
+        done = subprocess.run(['git', '-C', str(self.repo), '-c', 'user.name=t',
+                               '-c', 'user.email=t@t', 'rebase', '--continue'],
+                              check=False, capture_output=True, text=True, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.git(self.repo, 'checkout', '--quiet', 'main')
+        self.git(self.repo, 'merge', '--quiet', '--ff-only', 'epic/e')
+        self.git(self.repo, 'push', '--quiet', 'origin', 'main')
+        self.wt = self.tmp / 'wts'
+        self.wt.mkdir()
+
+    def check(self, branch, **kw):
+        return cleanup_check.check(str(self.repo), branch, fetch=True, **kw)
+
+    def test_patch_id_equivalent_branch_is_ok(self):
+        self.assertEqual(self.check('temper/e/1'), (True, []))
+        # Task three is stacked on task two's conflict-resolved commit.
+        self.assertFalse(self.check('temper/e/3')[0])
+
+    def test_conflict_resolved_branch_needs_the_merged_epic(self):
+        ok, reasons = self.check('temper/e/2')
+        self.assertFalse(ok)
+        self.assertIn('temper/e/2', reasons[0])
+        self.assertEqual(self.check('temper/e/2', epic_branch='epic/e'), (True, []))
+
+    def test_epic_named_by_a_commit_counts_as_merged(self):
+        # A squash merge: the epic branch itself is gone, a commit on main names it.
+        self.git(self.repo, 'checkout', '--quiet', 'main')
+        self.git(self.repo, 'branch', '-D', 'epic/e')
+        self.commit('Merge epic/e (#1)')
+        self.git(self.repo, 'push', '--quiet', 'origin', 'main')
+        self.assertEqual(self.check('temper/e/2', epic_branch='epic/e'), (True, []))
+        ok, _ = self.check('temper/e/2', epic_branch='epic/e2')
+        self.assertFalse(ok)
+
+    def test_worktrees_of_rebased_branches_are_ok(self):
+        for n in ('1', '2', '3'):
+            self.git(self.repo, 'worktree', 'add', '--quiet', str(self.wt / n), f'temper/e/{n}')
+        self.assertEqual(self.check('temper/e/1', worktree=str(self.wt / '1')), (True, []))
+        for n in ('2', '3'):
+            self.assertEqual(self.check(f'temper/e/{n}', worktree=str(self.wt / n),
+                                        epic_branch='epic/e'), (True, []))
+
+    def test_detached_tmp_worktree_of_rebased_work_is_ok(self):
+        self.git(self.repo, 'worktree', 'add', '--quiet', '--detach', str(self.wt / 'tmp'),
+                 'temper/e/1')
+        self.assertEqual(
+            cleanup_check.check(str(self.repo), worktree=str(self.wt / 'tmp'), detached=True,
+                                fetch=True), (True, []))
+
+    def test_branch_with_a_commit_not_on_the_target_stays(self):
+        self.git(self.repo, 'checkout', '--quiet', '-b', 'temper/e/4', 'temper/e/3')
+        self.write_commit('four.txt', 'four\n', 'task four')
+        ok, reasons = self.check('temper/e/4', epic_branch='epic/e')
+        self.assertFalse(ok)
+        self.assertIn('temper/e/4', reasons[0])
+
+    def test_a_commit_changing_a_file_differently_stays_even_when_epic_merged(self):
+        self.git(self.repo, 'checkout', '--quiet', '-b', 'temper/e/5', 'temper/e/2')
+        self.write_commit('shared.txt', 'a\nb-other\nc\n', 'task five')
+        ok, _ = self.check('temper/e/5', epic_branch='epic/e')
+        self.assertFalse(ok)
+
+    def test_worktree_with_uncommitted_changes_stays(self):
+        self.git(self.repo, 'worktree', 'add', '--quiet', str(self.wt / '1'), 'temper/e/1')
+        (self.wt / '1' / 'one.txt').write_text('changed\n', encoding='utf-8')
+        (self.wt / '1' / 'scratch.txt').write_text('x\n', encoding='utf-8')
+        ok, reasons = self.check('temper/e/1', worktree=str(self.wt / '1'),
+                                 epic_branch='epic/e')
+        self.assertFalse(ok)
+        self.assertTrue(any('uncommitted' in r for r in reasons), reasons)
