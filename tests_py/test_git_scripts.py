@@ -641,3 +641,94 @@ class UnsafeEquivalenceCleanupTest(GitRepoCase):
         self.git(self.repo, 'branch', 'epic', 'main')
         ok, _ = cleanup_check.check(str(self.repo), 'task', fetch=True, epic_branch='epic')
         self.assertFalse(ok)
+
+
+class PatchIdRobustnessTest(GitRepoCase):
+    PY = ('def f(x):\n    if x:\n        a()\n    b()\n\n'
+          'def g(y):\n    if y:\n        a()\n    b()\n')
+    IN_F = ('def f(x):\n    if x:\n        a()\n        c()\n    b()\n\n'
+            'def g(y):\n    if y:\n        a()\n    b()\n')
+    IN_G = ('def f(x):\n    if x:\n        a()\n    b()\n\n'
+            'def g(y):\n    if y:\n        a()\n        c()\n    b()\n')
+
+    def scenario(self):
+        (self.repo / 'p.py').write_text(self.PY, encoding='utf-8')
+        self.git(self.repo, 'add', 'p.py')
+        self.git(self.repo, 'commit', '--quiet', '-m', 'py')
+        self.git(self.repo, 'push', '--quiet', 'origin', 'main')
+        self.git(self.repo, 'checkout', '--quiet', '-b', 'task')
+        (self.repo / 'p.py').write_text(self.IN_F, encoding='utf-8')
+        self.git(self.repo, 'commit', '--quiet', '-am', 'c in f')
+        self.git(self.repo, 'checkout', '--quiet', 'main')
+        (self.repo / 'p.py').write_text(self.IN_G, encoding='utf-8')
+        self.git(self.repo, 'commit', '--quiet', '-am', 'c in g')
+        self.git(self.repo, 'push', '--quiet', 'origin', 'main')
+
+    def test_default_config_refuses(self):
+        self.scenario()
+        self.assertFalse(cleanup_check.check(str(self.repo), 'task', fetch=True)[0])
+
+    def test_diff_context_config_cannot_make_different_work_match(self):
+        self.scenario()
+        self.git(self.repo, 'config', 'diff.context', '0')
+        self.assertFalse(cleanup_check.check(str(self.repo), 'task', fetch=True)[0])
+
+    def test_diff_opts_env_cannot_make_different_work_match(self):
+        self.scenario()
+        with mock.patch.dict(os.environ, {'GIT_DIFF_OPTS': '--unified=0'}):
+            self.assertFalse(cleanup_check.check(str(self.repo), 'task', fetch=True)[0])
+
+
+class ShiftedContextAndDriverTest(GitRepoCase):
+    def test_single_commit_whose_context_shifted_in_the_rebase_is_ok(self):
+        w = self.repo
+        (w / 'g.txt').write_text(''.join(f'{i}\n' for i in range(1, 31)), encoding='utf-8')
+        self.git(w, 'add', 'g.txt')
+        self.git(w, 'commit', '--quiet', '-m', 'g')
+        self.git(w, 'push', '--quiet', 'origin', 'main')
+        self.git(w, 'checkout', '--quiet', '-b', 'epic')
+        self.git(w, 'checkout', '--quiet', '-b', 't1', 'epic')
+        text = (w / 'g.txt').read_text(encoding='utf-8').replace('\n10\n', '\nten\n')
+        (w / 'g.txt').write_text(text, encoding='utf-8')
+        self.git(w, 'commit', '--quiet', '-am', 't1 ten')
+        self.git(w, 'checkout', '--quiet', 'epic')
+        self.git(w, 'merge', '--quiet', '--no-ff', 't1', '-m', 'wave t1')
+        self.git(w, 'checkout', '--quiet', 'main')
+        text = (w / 'g.txt').read_text(encoding='utf-8').replace('\n12\n', '\ntwelve\n')
+        (w / 'g.txt').write_text(text, encoding='utf-8')
+        self.git(w, 'commit', '--quiet', '-am', 'main touches 12')
+        self.git(w, 'push', '--quiet', 'origin', 'main')
+        self.git(w, 'checkout', '--quiet', 'epic')
+        self.git(w, 'rebase', '--quiet', 'main')
+        self.git(w, 'checkout', '--quiet', 'main')
+        self.git(w, 'merge', '--quiet', '--no-ff', 'epic', '-m', 'merge epic')
+        self.git(w, 'push', '--quiet', 'origin', 'main', 'epic')
+        ok, reasons = cleanup_check.check(str(w), 't1', fetch=True, epic_branch='epic')
+        self.assertEqual((ok, reasons), (True, []))
+
+    def test_configured_ours_driver_refuses_and_names_the_path(self):
+        w = self.repo
+        self.git(w, 'config', 'merge.ours.driver', 'true')
+        (w / '.gitattributes').write_text('lock.json merge=ours\n', encoding='utf-8')
+        (w / 'lock.json').write_text('v1\n', encoding='utf-8')
+        self.git(w, 'add', '.')
+        self.git(w, 'commit', '--quiet', '-m', 'attrs')
+        self.git(w, 'push', '--quiet', 'origin', 'main')
+        self.git(w, 'checkout', '--quiet', '-b', 'task')
+        (w / 'x.txt').write_text('X\n', encoding='utf-8')
+        self.git(w, 'add', 'x.txt')
+        self.git(w, 'commit', '--quiet', '-m', 'A')
+        self.git(w, 'checkout', '--quiet', 'main')
+        (w / 'lock.json').write_text('v2\n', encoding='utf-8')
+        self.git(w, 'commit', '--quiet', '-am', 'main bumps')
+        self.git(w, 'checkout', '--quiet', '-b', 'epic')
+        self.git(w, 'cherry-pick', 'task')
+        self.git(w, 'checkout', '--quiet', 'main')
+        self.git(w, 'merge', '--quiet', '--no-ff', 'epic', '-m', 'merge epic')
+        self.git(w, 'push', '--quiet', 'origin', 'main', 'epic')
+        self.git(w, 'checkout', '--quiet', 'task')
+        (w / 'lock.json').write_text('v1-pinned\n', encoding='utf-8')
+        self.git(w, 'commit', '--quiet', '-am', 'B pin')
+        ok, reasons = cleanup_check.check(str(w), 'task', fetch=True, epic_branch='epic')
+        self.assertFalse(ok)
+        self.assertTrue(any('lock.json' in r and 'merge=ours' in r for r in reasons), reasons)

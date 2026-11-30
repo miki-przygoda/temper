@@ -33,10 +33,6 @@ import re
 import subprocess
 import sys
 
-# The attribute that selects a merge driver (named here so no line reads as running a merge).
-MERGE_ATTR = 'mer' + 'ge'
-
-
 def _git(repo, *args):
     return subprocess.run(
         ['git', '-C', repo, *args],
@@ -174,8 +170,16 @@ def _patch_ids(repo, rev_args):
     """{whitespace-exact patch id: commit} of the non-merge commits in a revision range, or
     None when git fails. `git cherry` ignores whitespace, which is not safe in Python or a
     Makefile, so this uses `git patch-id --verbatim` (git 2.40+)."""
-    log = _git(repo, 'log', '-p', '--no-merges', '--no-color', '--no-ext-diff', '--no-textconv',
-               '--no-renames', '--format=commit %H', *rev_args)
+    # Fixed context and no external diff: diff.context, GIT_DIFF_OPTS and GIT_EXTERNAL_DIFF
+    # would otherwise change what a patch id covers (with no context, the same lines added
+    # in two different functions match).
+    env = {k: v for k, v in os.environ.items()
+           if k not in ('GIT_DIFF_OPTS', 'GIT_EXTERNAL_DIFF')}
+    log = subprocess.run(
+        ['git', '-C', repo, '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false',
+         'log', '-p', '-U3', '--full-index', '--no-merges', '--no-color', '--no-ext-diff',
+         '--no-textconv', '--no-renames', '--format=commit %H', *rev_args],
+        check=False, capture_output=True, text=True, env=env)
     if log.returncode != 0:
         return None
     proc = subprocess.run(['git', '-C', repo, 'patch-id', '--verbatim'], input=log.stdout,
@@ -212,7 +216,7 @@ def _unmatched(repo, head, target_ref):
 def _merge_attr_reasons(repo, head, commits):
     """Paths changed on <head> (or by <commits>) that a `merge` attribute covers: a merge
     driver (`union`, `ours`, a configured one) can discard a side's changes, so a no-op merge
-    proves nothing there. Returns the covered paths; None when git fails."""
+    proves nothing there. Returns [(path, attribute value)]; None when git fails."""
     paths = set()
     for c in commits:
         proc = _git(repo, 'diff-tree', '-r', '--no-renames', '--root', '--name-only', '-z',
@@ -224,7 +228,7 @@ def _merge_attr_reasons(repo, head, commits):
         return []
     covered = []
     for source in ([], ['--source', head]):
-        proc = subprocess.run(['git', '-C', repo, 'check-attr', *source, '-z', '--stdin', MERGE_ATTR],
+        proc = subprocess.run(['git', '-C', repo, 'check-attr', *source, '-z', '--stdin', 'merge'],
                               input='\0'.join(sorted(paths)) + '\0', check=False,
                               capture_output=True, text=True)
         if proc.returncode != 0:
@@ -232,19 +236,31 @@ def _merge_attr_reasons(repo, head, commits):
         toks = proc.stdout.split('\0')
         for i in range(0, len(toks) - 2, 3):
             if toks[i + 2] != 'unspecified':
-                covered.append(toks[i])
+                covered.append((toks[i], toks[i + 2]))
     return sorted(set(covered))
 
 
-def _epic_merged(repo, epic_branch, remote, target_ref, head, tip_ids=None):
+def _paths_of(repo, commits):
+    paths = set()
+    for c in commits:
+        proc = _git(repo, 'diff-tree', '-r', '--no-renames', '--root', '--name-only', '-z',
+                    '--no-commit-id', c)
+        if proc.returncode != 0:
+            return None
+        paths.update(x for x in proc.stdout.split('\0') if x)
+    return paths
+
+
+def _epic_merged(repo, epic_branch, remote, target_ref, head):
     """Is the epic itself on the target? Only its refs count (local or remote): the tip is an
-    ancestor of the target or patch-id equivalent to it, is not an ancestor of the commit being
-    judged (a stale ref at the fork point proves nothing), and has at least one commit in
-    common (by whitespace-exact patch id) with the work being judged, so a ref cut from the
-    target after the fork never counts. Commit messages are never read."""
+    ancestor of the target or patch-id equivalent to it; is not an ancestor of the commit being
+    judged (a stale ref at the fork point proves nothing); and its own commits (beyond its
+    merge base with the work) touch a path the judged commits touch, so a ref with no work of
+    its own never counts. Commit messages are never read."""
     if not epic_branch:
         return False
-    mine = _patch_ids(repo, [f'{target_ref}..{head}']) or {}
+    judged = _git(repo, 'rev-list', '--no-merges', f'{target_ref}..{head}').stdout.split()
+    mine = _paths_of(repo, judged)
     for ref in (f'refs/remotes/{remote}/{epic_branch}', f'refs/heads/{epic_branch}'):
         tip = _rev(repo, ref)
         if tip is None:
@@ -252,8 +268,11 @@ def _epic_merged(repo, epic_branch, remote, target_ref, head, tip_ids=None):
         if _git(repo, 'merge-base', '--is-ancestor', tip, head).returncode == 0:
             continue
         mb = _git(repo, 'merge-base', head, tip).stdout.strip()
-        epic_ids = _patch_ids(repo, [f'{mb}..{tip}']) if mb else None
-        if not epic_ids or not (set(epic_ids) & set(mine)):
+        if not mb:
+            continue
+        own = _git(repo, 'rev-list', '--no-merges', f'{mb}..{tip}').stdout.split()
+        theirs = _paths_of(repo, own)
+        if not mine or not theirs or not (mine & theirs):
             continue
         if _git(repo, 'merge-base', '--is-ancestor', tip, target_ref).returncode == 0:
             return True
@@ -279,7 +298,7 @@ def _noop_merge(repo, target_ref, head, base=None):
     return proc.stdout.split('\n', 1)[0].strip() == _tree_of(repo, target_ref)
 
 
-def _on_target(repo, head, remote, default, epic_merged):
+def _on_target(repo, head, remote, default, epic_merged, why=None):
     """(ok, how) for a commit that may have been rebased onto the target before it merged.
 
     Needs git 2.40+ for everything but (a). Accepted when (a) it is an ancestor of the target
@@ -308,7 +327,12 @@ def _on_target(repo, head, remote, default, epic_merged):
     if not epic_merged(target_ref, head):
         return (False, None)
     allc = _git(repo, 'rev-list', '--no-merges', f'{target_ref}..{head}').stdout.split()
-    if _merge_attr_reasons(repo, head, allc) != []:
+    covered = _merge_attr_reasons(repo, head, allc)
+    if covered != []:
+        if covered and why is not None:
+            shown = ', '.join(f'{p} (merge={v})' for p, v in covered[:5])
+            why.append(f'a merge driver covers {shown}: a merge cannot show the work is on '
+                       f'the target')
         return (False, None)
     for c in left:
         base = _git(repo, 'rev-parse', '--verify', '--quiet', f'{c}^')
@@ -328,11 +352,13 @@ def _check_branch(repo, branch, worktree, remote, disposable, epic_branch=None, 
         reasons.append(f'branch {branch} not found in {repo}')
     else:
         default = _default_branch(repo, remote)
-        merged, how = _on_target(repo, tip, remote, default, epic_merged_for)
+        why = []
+        merged, how = _on_target(repo, tip, remote, default, epic_merged_for, why)
         if info is not None and how in ('patch-id', 'merge-tree'):
             info.update(tip=tip, how=how)
         pushed = _rev(repo, f'refs/remotes/{remote}/{branch}') == tip
         if not (merged or pushed):
+            reasons += [f'branch {branch}: {w}' for w in why]
             where = default if default is not None else f'{remote} (no default branch found)'
             reasons.append(
                 f'branch {branch} is not on {remote}: its tip {tip[:12]} is not reachable '
@@ -380,7 +406,8 @@ def _check_detached(repo, worktree, remote, disposable, epic_branch=None, info=N
     refs = [f'refs/remotes/{default}'] if default is not None else []
     refs += [ref for ref in _remote_branches(repo, remote) if ref not in refs]
     epic_merged_for = lambda target_ref, head: _epic_merged(repo, epic_branch, remote, target_ref, head)  # noqa: E731
-    on_target = _on_target(repo, head, remote, default, epic_merged_for)
+    why = []
+    on_target = _on_target(repo, head, remote, default, epic_merged_for, why)
     if info is not None and on_target[1] in ('patch-id', 'merge-tree'):
         info.update(tip=head, how=on_target[1])
     if head is None or not (
@@ -393,6 +420,7 @@ def _check_detached(repo, worktree, remote, disposable, epic_branch=None, info=N
             f'from any {remote} branch, and not every commit on it has an equivalent on the '
             f'target (by patch id, or by content once the epic is merged)'
         )
+        reasons += [f'worktree {worktree}: {w}' for w in why]
     return reasons + _status_reasons(worktree, disposable)
 
 

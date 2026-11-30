@@ -220,6 +220,9 @@ test('GIT-SAFETY-02: no stage merges the epic branch or a PR into the base or de
   const ffOnly = /['"]merge['"],\s*['"]--ff-only['"]|\bmerge --ff-only\b/g;
   for (const [path, text] of shippedScripts()) {
     for (const line of codeLines(text)) {
+      // cleanup_check.py reads the `merge` attribute with `git check-attr` (the attribute that
+      // selects a merge driver); that line runs no merge.
+      if (/check-attr/.test(line) && /['"]merge['"]/.test(line)) continue;
       assert.doesNotMatch(line.replace(ffOnly, ''), /['"]merge['"]|git\s+(?:-C\s+\S+\s+)?merge\b(?!-)|gh\s+pr\s+merge/, `${path} runs no merge: ${line}`);
     }
   }
