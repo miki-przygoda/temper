@@ -732,3 +732,71 @@ class ShiftedContextAndDriverTest(GitRepoCase):
         ok, reasons = cleanup_check.check(str(w), 'task', fetch=True, epic_branch='epic')
         self.assertFalse(ok)
         self.assertTrue(any('lock.json' in r and 'merge=ours' in r for r in reasons), reasons)
+
+
+class PatchIdConfigHolesTest(GitRepoCase):
+    """Repo-local diff config must not let different changes share a patch id."""
+
+    def commit_all(self, msg):
+        self.git(self.repo, 'add', '-A')
+        self.git(self.repo, 'commit', '--quiet', '-m', msg)
+
+    def diverge(self, make_task, make_main):
+        self.git(self.repo, 'checkout', '--quiet', '-b', 'task')
+        make_task()
+        self.commit_all('task')
+        self.git(self.repo, 'checkout', '--quiet', 'main')
+        make_main()
+        self.commit_all('main')
+        self.git(self.repo, 'push', '--quiet', 'origin', 'main')
+
+    def test_suppress_blank_empty_cannot_hide_a_hunk(self):
+        w = self.repo
+        head = 'l1\nl2\n\nl4\n%s\nl6\n'
+        mid = ''.join(f'{i}\n' for i in range(7, 30))
+        tail = ''.join(f'{i}\n' for i in range(31, 41))
+        (w / 'p.txt').write_text(head % 'l5' + mid + '30\n' + tail, encoding='utf-8')
+        self.commit_all('p')
+        self.git(w, 'push', '--quiet', 'origin', 'main')
+        self.diverge(
+            lambda: (w / 'p.txt').write_text(head % 'CHANGED' + mid + '30-TASK\n' + tail,
+                                             encoding='utf-8'),
+            lambda: (w / 'p.txt').write_text(head % 'CHANGED' + mid + '30-MAIN\n' + tail,
+                                             encoding='utf-8'))
+        self.git(w, 'config', 'diff.suppressBlankEmpty', 'true')
+        self.assertFalse(cleanup_check.check(str(w), 'task', fetch=True)[0])
+
+    def test_submodule_and_ignore_settings_cannot_hide_a_gitlink_change(self):
+        w = self.repo
+        s1, s2, s3 = ('1' * 40, '2' * 40, '3' * 40)
+        self.git(w, 'update-index', '--add', '--cacheinfo', f'160000,{s1},sub')
+        self.git(w, 'commit', '--quiet', '-m', 'add sub')
+        self.git(w, 'push', '--quiet', 'origin', 'main')
+
+        def link(sha, name):
+            (w / 't.txt').write_text('T\n', encoding='utf-8')
+            self.git(w, 'add', 't.txt')
+            self.git(w, 'update-index', '--cacheinfo', f'160000,{sha},sub')
+        self.diverge(lambda: link(s3, 'task'), lambda: link(s2, 'main'))
+        self.git(w, 'checkout', '--quiet', 'task')
+        for key, value in (('diff.submodule', 'log'), ('diff.ignoreSubmodules', 'all')):
+            self.git(w, 'config', key, value)
+            self.assertFalse(cleanup_check.check(str(w), 'task', fetch=True)[0], key)
+            self.git(w, 'config', '--unset', key)
+
+    def test_diff_relative_in_a_subdirectory_cannot_hide_outside_changes(self):
+        w = self.repo
+        (w / 'd').mkdir()
+        (w / 'd' / 'in.txt').write_text('1\n', encoding='utf-8')
+        (w / 'out.txt').write_text('1\n', encoding='utf-8')
+        self.commit_all('dirs')
+        self.git(w, 'push', '--quiet', 'origin', 'main')
+
+        def edit(text):
+            def go():
+                (w / 'd' / 'in.txt').write_text('2\n', encoding='utf-8')
+                (w / 'out.txt').write_text(text, encoding='utf-8')
+            return go
+        self.diverge(edit('TASK\n'), edit('MAIN\n'))
+        self.git(w, 'config', 'diff.relative', 'true')
+        self.assertFalse(cleanup_check.check(str(w / 'd'), 'task', fetch=True)[0])

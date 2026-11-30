@@ -177,8 +177,10 @@ def _patch_ids(repo, rev_args):
            if k not in ('GIT_DIFF_OPTS', 'GIT_EXTERNAL_DIFF')}
     log = subprocess.run(
         ['git', '-C', repo, '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false',
+         '-c', 'diff.suppressBlankEmpty=false',
          'log', '-p', '-U3', '--full-index', '--no-merges', '--no-color', '--no-ext-diff',
-         '--no-textconv', '--no-renames', '--format=commit %H', *rev_args],
+         '--no-textconv', '--no-renames', '--no-relative', '--submodule=short',
+         '--ignore-submodules=none', '--no-show-signature', '--format=commit %H', *rev_args],
         check=False, capture_output=True, text=True, env=env)
     if log.returncode != 0:
         return None
