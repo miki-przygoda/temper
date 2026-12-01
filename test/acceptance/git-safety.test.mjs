@@ -180,6 +180,25 @@ test('GIT-SAFETY-01: no stage, agent or script runs a privileged command; root s
   }
 });
 
+// A shipped-script line that runs a merge. Exempt: a fast-forward (`merge --ff-only`, which makes
+// no merge commit: host_sync.py moves the local epic branch to the host clone's copy in its
+// worktree, SECOND-CONTROL-FLOW-1) and the `merge` attribute name given to `git check-attr`
+// (cleanup_check.py reads which merge driver covers a path). Only those exact argument runs are
+// stripped; the rest of the line is still checked.
+const FF_ONLY = /['"]merge['"],\s*['"]--ff-only['"]|\bmerge --ff-only\b/g;
+const CHECK_ATTR_MERGE = /['"]check-attr['"](?:,\s*(?:\*\w+|['"][-\w]+['"]))*,\s*['"]merge['"]/g;
+function runsMerge(line) {
+  return /['"]merge['"]|git\s+(?:-C\s+\S+\s+)?merge\b(?!-)|gh\s+pr\s+merge/.test(
+    line.replace(FF_ONLY, '').replace(CHECK_ATTR_MERGE, ''));
+}
+
+test('GIT-SAFETY-02b: the merge scan exempts only the check-attr argument, not the rest of a line', () => {
+  assert.ok(!runsMerge("proc = subprocess.run(['git', '-C', repo, 'check-attr', *source, '-z', '--stdin', 'merge'],"));
+  assert.ok(runsMerge("    _git(repo, 'merge', '--no-ff', epic)  # unlike check-attr"));
+  assert.ok(runsMerge("    a = _git(repo, 'check-attr', 'merge', p); _git(repo, 'merge', epic)"));
+  assert.ok(runsMerge('git -C "$r" merge "$epic"  # not check-attr \'merge\''));
+});
+
 test('GIT-SAFETY-02: no stage merges the epic branch or a PR into the base or default branch', async () => {
   const ps = await prompts();
   for (const { wf, host, label, prompt } of ps) {
@@ -217,10 +236,9 @@ test('GIT-SAFETY-02: no stage merges the epic branch or a PR into the base or de
   // The shipped scripts never run a merge (merge-base is a read). The one exception is a
   // fast-forward, which makes no merge commit: host_sync.py moves the local epic branch to the
   // host clone's copy with `merge --ff-only` in its worktree (SECOND-CONTROL-FLOW-1).
-  const ffOnly = /['"]merge['"],\s*['"]--ff-only['"]|\bmerge --ff-only\b/g;
   for (const [path, text] of shippedScripts()) {
     for (const line of codeLines(text)) {
-      assert.doesNotMatch(line.replace(ffOnly, ''), /['"]merge['"]|git\s+(?:-C\s+\S+\s+)?merge\b(?!-)|gh\s+pr\s+merge/, `${path} runs no merge: ${line}`);
+      assert.ok(!runsMerge(line), `${path} runs no merge: ${line}`);
     }
   }
 });

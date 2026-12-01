@@ -861,7 +861,7 @@ class TestGitSafety(GitSandbox):
         stub.write_text('#!/bin/sh\nshift\ncd ' + f"'{login}'" + ' && exec sh -c "$*"\n', encoding='utf-8')
         stub.chmod(0o755)
         env = dict(self.env, PATH=f'{bin_dir}:{self.env["PATH"]}', CLAUDE_PLUGIN_ROOT=str(ROOT))
-        line = (cmd.replace('<host repo>', str(repo)).replace('<branch>', 'temper/e/a')
+        line = (cmd.replace('<epic branch>', 'epic/e').replace('<host repo>', str(repo)).replace('<branch>', 'temper/e/a')
                 .replace('<path>', str(wt)).replace('<host>', 'buildhost'))
         proc = subprocess.run(['sh', '-c', line], cwd=str(self.tmp), env=env, capture_output=True,
                               text=True, check=False, timeout=60)
