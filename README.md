@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src=".claude-plugin/icon.png" alt="temper logo" width="128" height="128">
+
 # temper
 
 **From idea to a pull request you can trust, in one fixed order.**
@@ -191,7 +193,7 @@ To change an answer or the done list, launch the same workflow with updated `arg
 
 ## Contributing
 
-Issues and pull requests are welcome. Before a PR, run `npm test`, `node scripts/bundle.mjs --check` and `claude plugin validate . --strict` (see [Development](#development)). temper is built with temper, so larger changes start as a spec under `docs/temper/`. To report a security problem, see [SECURITY.md](SECURITY.md).
+Issues and pull requests are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) has the checks to run and how larger changes start. To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## Licence
 
