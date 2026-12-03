@@ -2,6 +2,11 @@
 
 Each release's full record is in `docs/temper/<version>/` (spec, plan, log and PR body), and the design changes are the amendments in `docs/specs/2026-10-24-temper-design.md`.
 
+## 0.4.3 (3 Dec 2026)
+
+- **Tests no longer hand child processes the whole environment.** Three acceptance tests started `claude`, `git` and `python` with the developer's full environment, so any key or token in it reached them. They now pass a fixed list (`test/env.mjs`) plus their own sandbox `HOME` and config dir, and `test/env.test.mjs` refuses any test that spreads `process.env` into a child process. Raised by the plugin directory's scan of v0.4.2; nothing secret was in the repo.
+- **No icon.** `.claude-plugin/icon.png` and the `icon` field are gone: the directory holds a version that refers to an image from an organisation that isn't Verified (#18).
+
 ## 0.4.2 (1 Dec 2026)
 
 - **Cleanup recognises the task branches of an epic that was rebased before it merged.** Their commits are on the default branch under new shas, so "an ancestor of the default branch" never held and every one was refused. `cleanup_check.py` now also accepts a branch with no merge commit whose every commit has a whitespace-exact patch-id twin on the default branch (`how: patch-id`), or, once the epic's own ref is merged, whose every leftover commit and whole tip apply to the default branch as a no-op under `git merge-tree --write-tree` with no merge driver on a changed path (`how: merge-tree`). Both need git 2.40+; every error refuses. The patches are built with every diff setting that could change them pinned. The skill never uses `-D`: for such a branch it offers the user `git update-ref -d refs/heads/<branch> <tip>`, which refuses if the branch moved, and an earlier "clean everything up" does not count as their answer. The git-safety scanner now strips only the `check-attr … 'merge'` argument run, so a real merge on the same line is still caught (#16).
