@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadLib, runWorkflow } from '../harness.mjs';
+import { passedEnv } from '../env.mjs';
 import { namesField, schemaCases } from '../schema-cases.mjs';
 
 // A hex sha for a fix id, as a fix agent reports one (spec 8: only hex shas reach commits).
@@ -609,13 +610,13 @@ test('STABILISE-21 fixes committed with their trailers are not redone on resume'
   try {
     const gitconfig = join(dir, 'gitconfig');
     writeFileSync(gitconfig, '');
-    const env = {
-      ...process.env,
+    const env = passedEnv({
+      HOME: dir,
       GIT_CONFIG_GLOBAL: gitconfig,
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_TERMINAL_PROMPT: '0',
       CLAUDE_CONFIG_DIR: join(dir, 'claude-config'),
-    };
+    });
     const repo = join(dir, 'repo');
     const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-C', repo, ...a], { env, encoding: 'utf8' });
     execFileSync('git', ['init', '--quiet', '-b', 'main', repo], { env });

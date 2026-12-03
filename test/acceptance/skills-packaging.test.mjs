@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runWorkflow } from '../harness.mjs';
+import { passedEnv } from '../env.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -76,7 +77,9 @@ function claudeSandbox(t) {
   const work = join(dir, 'work');
   mkdirSync(config);
   mkdirSync(work);
-  const env = { ...process.env, CLAUDE_CONFIG_DIR: config };
+  const home = join(dir, 'home');
+  mkdirSync(home);
+  const env = passedEnv({ HOME: home, CLAUDE_CONFIG_DIR: config });
   const claude = (...a) => {
     const p = spawnSync('claude', a, { cwd: work, env, encoding: 'utf8', timeout: 240000 });
     return { code: p.status, out: p.stdout, err: p.stderr };
@@ -254,19 +257,16 @@ test('SKILLS-PACKAGING-03 the README adds the marketplace, then installs temper@
   assert.match(smoke.stdout, /superpowers@anthropic-plugin-directory enabled/);
 });
 
-test('SKILLS-PACKAGING-37 plugin.json carries the directory listing fields and a square PNG icon of 512 to 2048 px', () => {
+test('SKILLS-PACKAGING-37 plugin.json carries the directory listing fields and no icon', () => {
   const plugin = readJson('.claude-plugin/plugin.json');
   assert.equal(plugin.homepage, 'https://github.com/miki-przygoda/temper');
   assert.equal(plugin.repository, 'https://github.com/miki-przygoda/temper');
   assert.equal(plugin.license, 'MIT');
   assert.ok(Array.isArray(plugin.keywords) && plugin.keywords.length > 0, JSON.stringify(plugin.keywords));
-  assert.equal(plugin.icon, './.claude-plugin/icon.png');
-  const png = readFileSync(join(ROOT, '.claude-plugin', 'icon.png'));
-  assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG');
-  const w = png.readUInt32BE(16), h = png.readUInt32BE(20);
-  assert.equal(w, h, 'square');
-  assert.ok(w >= 512 && w <= 2048, `${w} px`);
-  assert.ok(png.length < 2 * 1024 * 1024, `${png.length} bytes`);
+  // No image in the plugin: the directory holds a version that refers to one from an
+  // organisation that isn't Verified (its scan of v0.4.2).
+  assert.equal('icon' in plugin, false);
+  assert.equal(existsSync(join(ROOT, '.claude-plugin', 'icon.png')), false);
 });
 
 // A LICENSE (or `license` field) is the owner's choice before sharing, not a v1 check: spec 10.2 asks
