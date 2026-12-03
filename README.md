@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src=".claude-plugin/icon.png" alt="temper logo" width="128" height="128">
-
 # temper
 
 **From idea to a pull request you can trust, in one fixed order.**
