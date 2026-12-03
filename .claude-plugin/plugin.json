@@ -19,6 +19,7 @@
     "mvp",
     "git-worktrees"
   ],
+  "icon": "./.claude-plugin/icon.png",
   "dependencies": [
     "superpowers@anthropic-plugin-directory"
   ]
