@@ -14,10 +14,12 @@ is clean as above.
 
 A branch or HEAD also counts as on the remote when it was rebased onto the default branch
 before it merged, and has no merge commit past it: every commit on it has a patch-id
-equivalent there (`git cherry` shows no `+`), or, with `--epic-branch` and the epic merged (its
-ref, not an ancestor of the commit judged, is on the default branch), `git merge-tree
---write-tree` of it into the default branch leaves the default branch's tree unchanged (git
-2.38+). When accepted by patch-id or merge-tree, the output also carries the judged `tip` and `how`.
+equivalent there (`git patch-id --verbatim`, so whitespace counts), or, with `--epic-branch`
+and the epic merged (its ref, not an ancestor of the commit judged, is on the default branch),
+`git merge-tree --write-tree` of each leftover commit and of the whole of it into the default
+branch leaves the default branch's tree unchanged, with no merge driver on a changed path. Both
+routes need git 2.40+. When accepted by patch-id or merge-tree, the output also carries the
+judged `tip` and `how`.
 
 The check deletes nothing. A usage error is exit 1 with a reason, never argparse's exit 2.
 
