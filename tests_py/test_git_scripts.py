@@ -543,6 +543,36 @@ class RebasedEpicCleanupTest(GitRepoCase):
             self.assertEqual(self.check(f'temper/e/{n}', worktree=str(self.wt / n),
                                         epic_branch='epic/e'), (True, []))
 
+    def judged(self, branch, worktree, **kw):
+        """check()'s answer, and how many times it judged a commit against the target."""
+        with mock.patch.object(cleanup_check, '_on_target', wraps=cleanup_check._on_target) as spy:
+            result = self.check(branch, worktree=worktree, **kw)
+        return result, spy.call_count
+
+    def test_a_worktree_at_the_branch_tip_is_judged_once(self):
+        wt = str(self.wt / '2')
+        self.git(self.repo, 'worktree', 'add', '--quiet', wt, 'temper/e/2')
+        self.assertEqual(self.judged('temper/e/2', wt, epic_branch='epic/e'), ((True, []), 1))
+        # Refused the same way, still judged once.
+        (ok, reasons), n = self.judged('temper/e/2', wt)
+        self.assertFalse(ok)
+        self.assertEqual(n, 1)
+        self.assertTrue(any(r.startswith('branch temper/e/2 is not on origin') for r in reasons))
+        self.assertTrue(any(r.startswith(f'worktree {wt} HEAD') for r in reasons), reasons)
+
+    def test_a_worktree_off_the_branch_tip_is_judged_as_well(self):
+        wt = self.wt / '2'
+        self.git(self.repo, 'worktree', 'add', '--quiet', str(wt), 'temper/e/2')
+        self.git(wt, 'checkout', '--quiet', '--detach')
+        (wt / 'local.txt').write_text('on no branch\n', encoding='utf-8')
+        self.git(wt, 'add', 'local.txt')
+        self.git(wt, 'commit', '--quiet', '-m', 'local work')
+        # The tip passes; the HEAD, a commit on no branch, is judged on its own and refused.
+        (ok, reasons), n = self.judged('temper/e/2', str(wt), epic_branch='epic/e')
+        self.assertEqual((ok, n), (False, 2))
+        self.assertEqual(len(reasons), 1)
+        self.assertTrue(reasons[0].startswith(f'worktree {wt} HEAD'), reasons)
+
     def test_detached_tmp_worktree_of_rebased_work_is_ok(self):
         self.git(self.repo, 'worktree', 'add', '--quiet', '--detach', str(self.wt / 'tmp'),
                  'temper/e/1')
