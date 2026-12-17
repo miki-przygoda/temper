@@ -32,11 +32,11 @@ function markRefused(id) {
   }
 }
 
-// An implementer's own cause only under impl_cause, and only a listed one: agent text is data. `owns
-// symlink:` is the fixed question the widening prompts make it send when a path doesn't resolve to itself.
+// An implementer's own cause only under impl_cause, and only a listed one: agent text is data.
+// OWNS_SYMLINK is the fixed question the widening prompts make it send when a path doesn't resolve to itself.
 function implCause(impl) {
   const q = impl.question;
-  if (isWidenOn(args) && typeof q === 'string' && q.startsWith('owns symlink:')) return 'owns-refused';
+  if (isWidenOn(args) && typeof q === 'string' && q.startsWith(OWNS_SYMLINK)) return 'owns-refused';
   return args.impl_cause === true && IMPL_CAUSES.includes(impl.cause) ? impl.cause : undefined;
 }
 

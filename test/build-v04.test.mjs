@@ -480,6 +480,14 @@ test('an implementer that finds a symlink says owns symlink, and the block carri
   assert.deepEqual(off.result.blocked[0], { id: 'a', reason: 'owns symlink: x' });
 });
 
+test('the symlink self-check is written once, and its question is one constant the build matches', () => {
+  const src = ['lib.js', 'build.js', 'stabilise.js', 'publish.js'].map((f) => readFileSync(join(ROOT, 'src', f), 'utf8')).join('\n');
+  const count = (needle) => src.split(needle).length - 1;
+  assert.equal(count('resolves to itself'), 1, 'one text helper');
+  assert.equal(count("'owns symlink:'"), 1, 'one constant');
+  assert.equal(count('owns symlink:'), 1, 'the build and the prompts use the constant');
+});
+
 test('more than max is refused, and max defaults to 3', async () => {
   await refusedBy(['p/1', 'p/2', 'p/3', 'p/4']);
   await refusedBy(['p/1', 'p/2'], { owns_widen: { max: 1 } });

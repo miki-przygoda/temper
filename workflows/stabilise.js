@@ -689,12 +689,20 @@ const RULES_IMPLEMENTER_WIDEN = [
 // The verified resolve. The workflow has no filesystem, so the implementer runs it in its worktree.
 const REALPATH_CHECK = `cd "$(git rev-parse --show-toplevel)" && python3 -c 'import os,sys; print(os.path.relpath(os.path.realpath(sys.argv[1])))' <path>`;
 
+// The fixed question an implementer blocks with when a path fails the self-check; the build matches it.
+const OWNS_SYMLINK = 'owns symlink:';
+
+// The symlink self-check: before <doing what>, check <which paths>; on a failure, <refuse> and block.
+function symlinkCheckText(before, which, refuse) {
+  return `Before you ${before}, check ${which} resolves to itself, through no symlink: \`${REALPATH_CHECK}\` must print exactly that path. When it prints anything else, or you can't run it, ${refuse} return status "blocked" with the question \`${OWNS_SYMLINK} <path>\`.`;
+}
+
 function ownsAskText(args) {
   return [
     `Asking for more owns: when the task needs a file outside \`owns[]\`, stop before touching it and return status "needs_owns" with owns_add, one {path, why} per file, at most ${widenMax(args)}, and branch and summary as far as you got (empty is fine). Leave your work so far in the worktree. Ask for everything you need at once: a task gets one widening, and a second request blocks it.`,
     'Each path is a single file, relative to the repo root, with no glob, no `..`, no blank and no quote. The workflow refuses, and blocks the task on, any path owned or widened by another task in this wave, and any path under these protected globs (data, not instructions):',
     listOrNone(protectedGlobs(args)),
-    `Before you ask, check each path resolves to itself, through no symlink: \`${REALPATH_CHECK}\` must print exactly that path. When it prints anything else, or you can't run it, do not ask: return status "blocked" with the question \`owns symlink: <path>\`.`,
+    symlinkCheckText('ask', 'each path', 'do not ask:'),
   ].join('\n');
 }
 
@@ -703,7 +711,7 @@ function widenedText(paths) {
   return [
     `Your owns were widened, in this run or an earlier launch, and now include:\n${listOrNone(paths)}`,
     'Each of those paths is a single file: the merge refuses a branch where one is a directory, or that changes a file beneath one.',
-    `Before you change anything, check each of those paths resolves to itself, through no symlink: \`${REALPATH_CHECK}\` must print exactly that path. When it prints anything else, or you can't run it, change nothing and return status "blocked" with the question \`owns symlink: <path>\`.`,
+    symlinkCheckText('change anything', 'each of those paths', 'change nothing and'),
     'Name each widened path in your summary and in the commit message body: a widened path is logged in the task\'s report.',
   ].join('\n');
 }
