@@ -204,6 +204,24 @@ class InstallTest(TempConfig):
         self.assertEqual(self.read_settings()['statusLine'],
                          {'type': 'command', 'command': expected})
 
+    def test_command_runs_from_a_config_path_with_quotes_and_shell_syntax(self):
+        # Claude Code runs the command with a shell: a `'` in the path must not end the quoting,
+        # and nothing in the path may run.
+        odd = self.config / "it's $(touch pwned) `touch pwned2`"
+        odd.mkdir()
+        self.env = {'CLAUDE_CONFIG_DIR': str(odd)}
+        self.state = odd / 'temper'
+        self.settings = odd / 'settings.json'
+        self.write_settings({})
+        self.install()
+        self.wrap('printf wrapped')
+        command = self.read_settings()['statusLine']['command']
+        result = subprocess.run(['sh', '-c', command], input='{}', capture_output=True, text=True,
+                                timeout=10, cwd=str(self.config), env=passed_env(self.env))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'wrapped')
+        self.assertEqual([p.name for p in self.config.iterdir()], [odd.name])
+
     def test_second_install_keeps_the_wrapped_command(self):
         self.write_settings({'theme': 'dark', 'statusLine': {'type': 'command', 'command': 'mine.sh'}})
         self.install()

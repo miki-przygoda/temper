@@ -26,6 +26,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from temper_paths import settings_path, state_dir  # noqa: E402
 
 STATUSLINE_NAME = 'temper_statusline.py'
+
+
+def _sh_quote(text):
+    """`text` as one shell word, always in single quotes (so an ordinary path gives the same
+    command as before), with each `'` closed, escaped and reopened as `shlex.quote` does."""
+    return "'" + text.replace("'", "'\"'\"'") + "'"
+
+
 _VERSION_RE = re.compile(r"""^VERSION\s*=\s*['"]([^'"]+)['"]""", re.M)
 
 
@@ -142,7 +150,7 @@ def install(plugin_root, env=os.environ):
 
     settings['statusLine'] = {
         'type': 'command',
-        'command': "python3 '%s'" % (bin_dir / STATUSLINE_NAME),
+        'command': 'python3 ' + _sh_quote(str(bin_dir / STATUSLINE_NAME)),
     }
     _write_json(settings_file, settings)
     return {'installed': True, 'wrapped': wrapped_path.is_file(), 'version': _read_version(source)}

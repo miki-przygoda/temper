@@ -4,6 +4,7 @@ Each release's full record is in `docs/temper/<version>/` (spec, plan, log and P
 
 ## Unreleased
 
+- **The statusline works from a config path with a `'` in it.** `install_statusline.py` wrote `python3 '<path>'` with the path unescaped, so a quote in it gave a command the shell couldn't parse (and the rest of the path was read as shell). Each `'` is now escaped as `shlex.quote` does; any other path gives the same command as before.
 - **Every test now hands child processes the fixed environment, as 0.4.3 said.** 0.4.3 fixed three acceptance tests, but other Python tests still copied `os.environ` into their children and other node tests spawned with no `env` at all, so they inherited everything, global git config and hooks included. Every test now passes the fixed list (`test/env.mjs`, and `tests_py/env.py` for Python), with git's global and system config switched off where git runs. `test/env.test.mjs` now also refuses a spawn with no `env` and `env: process.env`, and `tests_py/test_env.py` refuses a subprocess call with no `env=`, a copy of `os.environ`, and `os.environ` patched without `clear=True`.
 
 ## 0.4.3 (3 Dec 2026)
