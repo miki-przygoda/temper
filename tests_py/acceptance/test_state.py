@@ -20,6 +20,8 @@ import time
 import unittest
 from pathlib import Path
 
+from tests_py.env import passed_env
+
 ROOT = Path(__file__).resolve().parent.parent.parent
 SETUP_SKILL = (ROOT / 'skills' / 'setup' / 'SKILL.md').read_text(encoding='utf-8')
 RUN_SKILL = (ROOT / 'skills' / 'run' / 'SKILL.md').read_text(encoding='utf-8')
@@ -70,8 +72,7 @@ class Sandbox(unittest.TestCase):
         self._tmp.cleanup()
 
     def env(self, config=None, **extra):
-        env = {k: v for k, v in os.environ.items() if k != 'CLAUDE_CONFIG_DIR'}
-        env['HOME'] = str(self.home)
+        env = passed_env(HOME=str(self.home))
         env['CLAUDE_CONFIG_DIR'] = str(self.config) if config is None else config
         if config is False:
             del env['CLAUDE_CONFIG_DIR']

@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gitEnv } from '../env.mjs';
 import { runWorkflow } from '../harness.mjs';
 import { SCENARIOS, snapshotOf } from './v04-scenarios.mjs';
 
@@ -16,7 +17,7 @@ try {
   const out = {};
   for (const s of SCENARIOS) {
     const file = join(scratch, `${s.wf}.js`);
-    writeFileSync(file, execFileSync('git', ['-C', here, 'show', `${COMMIT}:workflows/${s.wf}.js`]));
+    writeFileSync(file, execFileSync('git', ['-C', here, 'show', `${COMMIT}:workflows/${s.wf}.js`], { env: gitEnv() }));
     out[s.name] = snapshotOf(await runWorkflow(file, { args: JSON.parse(JSON.stringify(s.args)), respond: s.respond }));
   }
   writeFileSync(join(here, `${COMMIT}-snapshot.json`), `${JSON.stringify(out, null, 1)}\n`);

@@ -245,7 +245,7 @@ class TestSkillsPackaging(Sandbox):
             else:
                 report[b] = ('kept', (out or {}).get('reasons', []))
         if all(state == 'deleted' for state, _ in report.values()):
-            subprocess.run(epic_dir_command(CLEANUP_SKILL, build), check=True)
+            subprocess.run(epic_dir_command(CLEANUP_SKILL, build), check=True, env=self.env)
 
         self.assertEqual(report['epic/e'][0], 'deleted')
         self.assertEqual(report['temper/e/a'][0], 'deleted')
@@ -285,14 +285,14 @@ class TestSkillsPackaging(Sandbox):
         (left / 'target').mkdir(parents=True)
         (left / 'target' / 'out.bin').write_text('left behind\n', encoding='utf-8')
         proc = subprocess.run(epic_dir_command(CLEANUP_SKILL, left), capture_output=True,
-                              text=True, check=False)
+                              text=True, check=False, env=self.env)
         self.assertNotEqual(proc.returncode, 0, 'a non-empty epic directory is refused')
         self.assertTrue((left / 'target' / 'out.bin').exists())
 
         empty = self.tmp / 'build-empty' / 'e'
         empty.mkdir(parents=True)
         proc = subprocess.run(epic_dir_command(CLEANUP_SKILL, empty), capture_output=True,
-                              text=True, check=False)
+                              text=True, check=False, env=self.env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertFalse(empty.exists())
 

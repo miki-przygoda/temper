@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gitEnv, passedEnv } from './env.mjs';
 import { loadLib, runWorkflow } from './harness.mjs';
 import { SCENARIOS, snapshotOf } from './fixtures/v04-scenarios.mjs';
 
@@ -188,7 +189,7 @@ function generate(stage, args) {
   const argsFile = join(dir, 'args.json');
   const out = join(dir, 'out.js');
   writeFileSync(argsFile, JSON.stringify(args));
-  const r = spawnSync('python3', [join(ROOT, 'scripts/run_script.py'), stage, argsFile, out], { encoding: 'utf8' });
+  const r = spawnSync('python3', [join(ROOT, 'scripts/run_script.py'), stage, argsFile, out], { env: passedEnv(), encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   return { dir, out };
 }
@@ -686,7 +687,8 @@ test('the changelog section for 0.4.0 lists task_checks and every new field', ()
 function inRepo(files, command) {
   const dir = mkdtempSync(join(tmpdir(), 'temper-widen-'));
   try {
-    const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: dir, encoding: 'utf8' });
+    const env = gitEnv();
+    const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: dir, env, encoding: 'utf8' });
     git('init', '-q');
     for (const [path, content] of Object.entries(files)) {
       mkdirSync(dirname(join(dir, path)), { recursive: true });
@@ -697,7 +699,7 @@ function inRepo(files, command) {
     git('commit', '-qm', 'x');
     git('branch', 'temper/e/a');
     git('branch', 'epic/e');
-    const r = spawnSync('sh', ['-c', command], { cwd: dir, encoding: 'utf8' });
+    const r = spawnSync('sh', ['-c', command], { cwd: dir, env, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout;
   } finally {

@@ -2,6 +2,10 @@
 
 Each release's full record is in `docs/temper/<version>/` (spec, plan, log and PR body), and the design changes are the amendments in `docs/specs/2026-10-24-temper-design.md`.
 
+## Unreleased
+
+- **Every test now hands child processes the fixed environment, as 0.4.3 said.** 0.4.3 fixed three acceptance tests, but other Python tests still copied `os.environ` into their children and other node tests spawned with no `env` at all, so they inherited everything, global git config and hooks included. Every test now passes the fixed list (`test/env.mjs`, and `tests_py/env.py` for Python), with git's global and system config switched off where git runs. `test/env.test.mjs` now also refuses a spawn with no `env` and `env: process.env`, and `tests_py/test_env.py` refuses a subprocess call with no `env=`, a copy of `os.environ`, and `os.environ` patched without `clear=True`.
+
 ## 0.4.3 (3 Dec 2026)
 
 - **Tests no longer hand child processes the whole environment.** Three acceptance tests started `claude`, `git` and `python` with the developer's full environment, so any key or token in it reached them. They now pass a fixed list (`test/env.mjs`) plus their own sandbox `HOME` and config dir, and `test/env.test.mjs` refuses any test that spreads `process.env` into a child process. Raised by the plugin directory's scan of v0.4.2; nothing secret was in the repo.

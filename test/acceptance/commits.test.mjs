@@ -9,6 +9,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gitEnv } from '../env.mjs';
 import { runWorkflow } from '../harness.mjs';
 
 const EPIC = 'e';
@@ -264,7 +265,8 @@ test('COMMITS-06 the checker confirms the task branch tip is the reported commit
   // A real repo: the epic branch (epic/e: git can't hold temper/e beside temper/e/a), a task branch with one commit, and a task branch that never moved.
   const dir = mkdtempSync(join(tmpdir(), 'temper-commits-'));
   const EPIC_BRANCH = 'epic/e';
-  const git = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const env = gitEnv();
+  const git = (...a) => execFileSync('git', a, { cwd: dir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   try {
     git('init', '-q', '-b', 'main');
     git('config', 'user.email', 't@example.invalid');
@@ -287,7 +289,7 @@ test('COMMITS-06 the checker confirms the task branch tip is the reported commit
       assert.ok(m, `the checker is not asked to confirm the tip:\n${prompt}`);
       assert.equal(m[1], branch);
       const tipIs = git('rev-parse', m[1]) === m[2];
-      const r = spawnSync('sh', ['-c', m[3]], { cwd: dir });
+      const r = spawnSync('sh', ['-c', m[3]], { cwd: dir, env });
       return tipIs && r.status !== 0;
     };
 

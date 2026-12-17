@@ -66,7 +66,7 @@ function tableRows(text, heading) {
   return rows.slice(1); // drop the header
 }
 
-const hasClaude = spawnSync('claude', ['--version'], { encoding: 'utf8' }).status === 0;
+const hasClaude = spawnSync('claude', ['--version'], { env: passedEnv(), encoding: 'utf8' }).status === 0;
 const NETWORK = process.env.TEMPER_ACCEPTANCE_NETWORK === '1';
 
 // A fresh CLAUDE_CONFIG_DIR and an empty working directory for the plugin CLI.

@@ -1,6 +1,5 @@
 import importlib.util
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -12,6 +11,7 @@ HOOK = ROOT / 'hooks' / 'prompt_submit.py'
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 from temper_paths import DEFAULT_PREFERENCES  # noqa: E402
+from tests_py.env import passed_env  # noqa: E402
 
 
 def _load(name, path):
@@ -54,7 +54,7 @@ class DecideTest(unittest.TestCase):
 class MainTest(unittest.TestCase):
     def test_invalid_json_exits_zero_and_prints_nothing(self):
         with tempfile.TemporaryDirectory() as config:
-            env = dict(os.environ, CLAUDE_CONFIG_DIR=config, CLAUDE_PLUGIN_ROOT=str(ROOT))
+            env = passed_env(CLAUDE_CONFIG_DIR=config, CLAUDE_PLUGIN_ROOT=str(ROOT))
             result = subprocess.run([sys.executable, str(HOOK)], input='not json {', capture_output=True,
                                     text=True, env=env, timeout=10)
         self.assertEqual(result.returncode, 0)

@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 
 import temper_paths  # noqa: E402
 from temper_paths import DEFAULT_PREFERENCES, parse_preferences, state_dir  # noqa: E402
+from tests_py.env import passed_env  # noqa: E402
 
 
 def _load(name, path):
@@ -172,7 +173,7 @@ class StatuslineTest(TempConfig):
         result = subprocess.run(
             [sys.executable, str(ROOT / 'statusline' / 'temper_statusline.py')],
             input='not json', capture_output=True, text=True, timeout=10,
-            env={**os.environ, **self.env})
+            env=passed_env(self.env))
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, '')
 
@@ -335,13 +336,13 @@ class InstallTest(TempConfig):
         result = subprocess.run(
             [sys.executable, str(self.state / 'bin' / 'temper_statusline.py')],
             input=json.dumps({'rate_limits': RATE_LIMITS}), capture_output=True, text=True,
-            timeout=10, env={**os.environ, **self.env})
+            timeout=10, env=passed_env(self.env))
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, 'wrapped')
         self.assertTrue((self.state / 'limits.json').is_file())
 
     def test_cli_prints_json(self):
-        env = {**os.environ, **self.env}
+        env = passed_env(self.env)
         script = str(ROOT / 'scripts' / 'install_statusline.py')
         for action, installed in (('install', True), ('status', True), ('uninstall', False)):
             result = subprocess.run([sys.executable, script, action], capture_output=True,

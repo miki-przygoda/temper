@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gitEnv } from '../env.mjs';
 import { loadLib, runWorkflow } from '../harness.mjs';
 import { namesField, schemaCases } from '../schema-cases.mjs';
 
@@ -23,14 +24,15 @@ const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 const RUN_SKILL = read('skills/run/SKILL.md');
 const STAGE5 = RUN_SKILL.slice(RUN_SKILL.indexOf('## Stage 5'), RUN_SKILL.indexOf('## Status and the board'));
 
-const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const env = gitEnv();
+const git = (cwd, ...a) => execFileSync('git', a, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 // A stabilised epic branch in a throwaway repo, with a bare `origin` that has only the base branch.
 function stabilisedRepo() {
   const dir = mkdtempSync(join(tmpdir(), 'temper-publish-'));
   const origin = join(dir, 'origin.git');
   const repo = join(dir, 'repo');
-  execFileSync('git', ['init', '-q', '--bare', origin]);
+  execFileSync('git', ['init', '-q', '--bare', origin], { env });
   mkdirSync(repo);
   git(repo, 'init', '-q', '-b', 'main');
   git(repo, 'config', 'user.email', 't@example.invalid');
@@ -101,7 +103,7 @@ function agents(repo, { gateResult } = {}) {
     if (label === 'gate') {
       if (gateResult) return gateResult;
       const cmd = ticked(prompt, /on `[^`]+`: `([^`]+)`/);
-      const r = spawnSync('sh', ['-c', cmd], { cwd: repo, encoding: 'utf8' });
+      const r = spawnSync('sh', ['-c', cmd], { cwd: repo, env, encoding: 'utf8' });
       const log = join(repo, '..', 'gate.log');
       writeFileSync(log, `${r.stdout}${r.stderr}`);
       return { status: 'done', passed: r.status === 0, exit_status: r.status, log_path: log };
@@ -211,7 +213,7 @@ test('PUBLISH-02 publish returns ready with a PR title and the body file path, a
     // Nothing reached the remote: origin still has only the base branch, and the branch has no upstream.
     assert.deepEqual(originRefs(r.origin), refsBefore);
     assert.deepEqual(refsBefore, ['refs/heads/main']);
-    const upstream = spawnSync('git', ['rev-parse', '--abbrev-ref', `${BRANCH}@{upstream}`], { cwd: r.repo });
+    const upstream = spawnSync('git', ['rev-parse', '--abbrev-ref', `${BRANCH}@{upstream}`], { cwd: r.repo, env });
     assert.notEqual(upstream.status, 0, 'the epic branch has no upstream');
 
     // The script itself has no way to push or open a PR, and asks no agent to.

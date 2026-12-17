@@ -34,11 +34,61 @@ test('passedEnv keeps what a CLI needs and drops keys, tokens and everything els
   }
 });
 
-test('no test spreads process.env into a child process', () => {
-  const files = [];
-  for (const dir of [HERE, join(HERE, 'acceptance')]) {
-    for (const f of readdirSync(dir)) if (f.endsWith('.mjs') && f !== 'env.test.mjs') files.push(join(dir, f));
+// Every .mjs under test/, except this file.
+function testFiles(dir = HERE) {
+  const out = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) out.push(...testFiles(p));
+    else if (e.name.endsWith('.mjs') && p !== fileURLToPath(import.meta.url)) out.push(p);
   }
-  const offenders = files.filter((f) => /\.\.\.\s*process\.env\b/.test(readFileSync(f, 'utf8')));
-  assert.deepEqual(offenders, []);
+  return out;
+}
+
+// The argument text of the call whose `(` is at `open`: brackets balanced, strings skipped.
+function callArgs(src, open) {
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    const c = src[i];
+    if (c === "'" || c === '"' || c === '`') {
+      for (i++; i < src.length && src[i] !== c; i++) if (src[i] === '\\') i++;
+    } else if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c) && --depth === 0) return src.slice(open + 1, i);
+  }
+  return src.slice(open + 1);
+}
+
+// Where `src` gives a child process more than a fixed environment: a `...process.env` spread,
+// `env: process.env`, or a child_process call with no `env` option (it inherits everything,
+// global git config and hooks included).
+export function offences(src) {
+  const found = [];
+  if (/\.\.\.\s*process\.env\b/.test(src)) found.push('...process.env');
+  if (/\benv\s*:\s*process\.env\b(?!\.)/.test(src)) found.push('env: process.env');
+  const call = /(?<![.\w$])(spawnSync|spawn|execFileSync|execFile|execSync|exec|fork)\s*\(/g;
+  for (let m; (m = call.exec(src));) {
+    const args = callArgs(src, m.index + m[0].length - 1);
+    if (!/\benv\s*[:,}]/.test(args)) found.push(`${m[1]}(${args.slice(0, 60)}) with no env`);
+  }
+  return found;
+}
+
+test('the guard catches a spread, process.env itself, and a spawn with no env', () => {
+  assert.equal(offences("spawnSync('git', ['x'], { env: { ...process.env, A: '1' } })").length, 1);
+  assert.deepEqual(offences("spawnSync('git', ['x'], { env: process.env })"), ['env: process.env']);
+  assert.equal(offences("execFileSync('git', ['init', `${d}`], { cwd: d, encoding: 'utf8' })").length, 1);
+  assert.equal(offences("spawnSync('git', ['-c', ')'], { cwd: d })").length, 1);
+  for (const ok of [
+    "spawnSync('git', ['x'], { cwd: d, env: passedEnv() })",
+    "execFileSync('git', a, { env, encoding: 'utf8' })",
+    "spawnSync('git', a, { cwd, env })",
+    "const d = /x (y)/.exec(text);",
+    "const v = process.env.TEMPER_FLAG === '1';",
+  ]) assert.deepEqual(offences(ok), [], ok);
+});
+
+test('no test gives a child process the whole environment', () => {
+  const found = [];
+  for (const f of testFiles()) for (const o of offences(readFileSync(f, 'utf8'))) found.push(`${f.slice(HERE.length + 1)}: ${o}`);
+  assert.deepEqual(found, []);
 });
