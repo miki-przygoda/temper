@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { passedEnv } from './env.mjs';
 import { runWorkflow } from './harness.mjs';
 
 const WF = 'workflows/publish.js';
@@ -54,7 +55,7 @@ test('the PR title comes with a shell-quoted form that sh never expands (SECOND-
   assert.equal(result.status, 'ready');
   assert.equal(result.pr.title, `e: ${summary}`);
   const dir = mkdtempSync(join(tmpdir(), 'temper-title-'));
-  const out = execFileSync('sh', ['-c', `printf '%s' ${result.pr.title_shell}`], { cwd: dir, encoding: 'utf8' });
+  const out = execFileSync('sh', ['-c', `printf '%s' ${result.pr.title_shell}`], { cwd: dir, env: passedEnv(), encoding: 'utf8' });
   assert.equal(out, result.pr.title);
   assert.equal(existsSync(join(dir, 'PWNED')), false);
   assert.equal(existsSync(join(dir, 'PWNED2')), false);

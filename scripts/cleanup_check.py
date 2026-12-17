@@ -14,10 +14,12 @@ is clean as above.
 
 A branch or HEAD also counts as on the remote when it was rebased onto the default branch
 before it merged, and has no merge commit past it: every commit on it has a patch-id
-equivalent there (`git cherry` shows no `+`), or, with `--epic-branch` and the epic merged (its
-ref, not an ancestor of the commit judged, is on the default branch), `git merge-tree
---write-tree` of it into the default branch leaves the default branch's tree unchanged (git
-2.38+). When accepted by patch-id or merge-tree, the output also carries the judged `tip` and `how`.
+equivalent there (`git patch-id --verbatim`, so whitespace counts), or, with `--epic-branch`
+and the epic merged (its ref, not an ancestor of the commit judged, is on the default branch),
+`git merge-tree --write-tree` of each leftover commit and of the whole of it into the default
+branch leaves the default branch's tree unchanged, with no merge driver on a changed path. Both
+routes need git 2.40+. When accepted by patch-id or merge-tree, the output also carries the
+judged `tip` and `how`.
 
 The check deletes nothing. A usage error is exit 1 with a reason, never argparse's exit 2.
 
@@ -161,9 +163,18 @@ def _remote_branches(repo, remote):
             if ref and ref != f'refs/remotes/{remote}/HEAD']
 
 
+_GIT_VERSION = {}
+
+
 def _git_version(repo):
-    m = re.search(r'(\d+)\.(\d+)', _git(repo, '--version').stdout)
-    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+    """git's (major, minor), or (0, 0) when it can't be read. Asked once per repo and process;
+    a failure is not remembered."""
+    if repo not in _GIT_VERSION:
+        m = re.search(r'(\d+)\.(\d+)', _git(repo, '--version').stdout)
+        if not m:
+            return (0, 0)
+        _GIT_VERSION[repo] = (int(m.group(1)), int(m.group(2)))
+    return _GIT_VERSION[repo]
 
 
 def _patch_ids(repo, rev_args):
@@ -196,10 +207,11 @@ def _patch_ids(repo, rev_args):
     return ids
 
 
-def _unmatched(repo, head, target_ref):
+def _unmatched(repo, head, target_ref, listed=None):
     """Non-merge commits on <head> with no whitespace-exact patch-id equivalent on the target
     (commits since their merge base), or None when git fails. A commit with an empty diff has
-    no id and counts as unmatched. A rebase rewrites commits but keeps their patch ids."""
+    no id and counts as unmatched. A rebase rewrites commits but keeps their patch ids.
+    `listed`, when given, is `rev-list --no-merges <target>..<head>` already run."""
     mb = _git(repo, 'merge-base', target_ref, head)
     if mb.returncode != 0:
         return None
@@ -208,7 +220,8 @@ def _unmatched(repo, head, target_ref):
     theirs = _patch_ids(repo, [f'{base}..{target_ref}'])
     if mine is None or theirs is None:
         return None
-    listed = _git(repo, 'rev-list', '--no-merges', f'{target_ref}..{head}')
+    if listed is None:
+        listed = _git(repo, 'rev-list', '--no-merges', f'{target_ref}..{head}')
     if listed.returncode != 0:
         return None
     have = {c for pid, c in mine.items() if pid in theirs}
@@ -321,14 +334,15 @@ def _on_target(repo, head, remote, default, epic_merged, why=None):
     merges = _git(repo, 'rev-list', '--merges', f'{target_ref}..{head}')
     if merges.returncode != 0 or merges.stdout.strip():
         return (False, None)  # patch ids cannot see merge commits
-    left = _unmatched(repo, head, target_ref)
+    listed = _git(repo, 'rev-list', '--no-merges', f'{target_ref}..{head}')
+    left = _unmatched(repo, head, target_ref, listed)
     if left is None:
         return (False, None)
     if not left:
         return (True, 'patch-id')
     if not epic_merged(target_ref, head):
         return (False, None)
-    allc = _git(repo, 'rev-list', '--no-merges', f'{target_ref}..{head}').stdout.split()
+    allc = listed.stdout.split()
     covered = _merge_attr_reasons(repo, head, allc)
     if covered != []:
         if covered and why is not None:
@@ -350,15 +364,17 @@ def _check_branch(repo, branch, worktree, remote, disposable, epic_branch=None, 
     epic_merged_for = lambda target_ref, head: _epic_merged(repo, epic_branch, remote, target_ref, head)  # noqa: E731
 
     tip = _rev(repo, f'refs/heads/{branch}')
+    default = _default_branch(repo, remote)
+    remote_tip = _rev(repo, f'refs/remotes/{remote}/{branch}')
+    merged = None
     if tip is None:
         reasons.append(f'branch {branch} not found in {repo}')
     else:
-        default = _default_branch(repo, remote)
         why = []
         merged, how = _on_target(repo, tip, remote, default, epic_merged_for, why)
         if info is not None and how in ('patch-id', 'merge-tree'):
             info.update(tip=tip, how=how)
-        pushed = _rev(repo, f'refs/remotes/{remote}/{branch}') == tip
+        pushed = remote_tip == tip
         if not (merged or pushed):
             reasons += [f'branch {branch}: {w}' for w in why]
             where = default if default is not None else f'{remote} (no default branch found)'
@@ -376,12 +392,15 @@ def _check_branch(repo, branch, worktree, remote, disposable, epic_branch=None, 
             # The worktree's HEAD must be on the remote too: a detached HEAD (a stopped rebase,
             # a `checkout --detach`) can hold commits that are on no branch.
             head = _rev(worktree, 'HEAD')
-            default = _default_branch(repo, remote)
             refs = []
-            if _rev(repo, f'refs/remotes/{remote}/{branch}'):
+            if remote_tip:
                 refs.append(f'refs/remotes/{remote}/{branch}')
+            # The usual case, HEAD at the branch tip: the tip was judged just above.
+            head_merged = merged if head is not None and head == tip else None
+            if head_merged is None and head is not None:
+                head_merged = _on_target(repo, head, remote, default, epic_merged_for)[0]
             if head is None or not (
-                    _on_target(repo, head, remote, default, epic_merged_for)[0]
+                    head_merged
                     or any(_git(repo, 'merge-base', '--is-ancestor', head, ref).returncode == 0
                            for ref in refs)):
                 shown = head[:12] if head else '(none)'

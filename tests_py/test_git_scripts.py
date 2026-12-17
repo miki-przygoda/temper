@@ -16,6 +16,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import cleanup_check  # noqa: E402
 import done_tasks  # noqa: E402
+from tests_py.env import passed_env  # noqa: E402
 
 
 class GitRepoCase(unittest.TestCase):
@@ -24,14 +25,17 @@ class GitRepoCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix='temper-git-'))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        # Keep the user's git config (signing, hooks, aliases) out of the tests.
+        # Keep the user's environment and git config (signing, hooks, aliases) out of the tests:
+        # child processes get self.env, and so do the ones the scripts run in-process start.
         empty_config = self.tmp / 'gitconfig'
         empty_config.write_text('', encoding='utf-8')
-        env_patch = mock.patch.dict(os.environ, {
-            'GIT_CONFIG_GLOBAL': str(empty_config),
-            'GIT_CONFIG_NOSYSTEM': '1',
-            'GIT_TERMINAL_PROMPT': '0',
-        })
+        self.env = passed_env(
+            HOME=str(self.tmp),
+            GIT_CONFIG_GLOBAL=str(empty_config),
+            GIT_CONFIG_NOSYSTEM='1',
+            GIT_TERMINAL_PROMPT='0',
+        )
+        env_patch = mock.patch.dict(os.environ, self.env, clear=True)
         env_patch.start()
         self.addCleanup(env_patch.stop)
 
@@ -47,7 +51,7 @@ class GitRepoCase(unittest.TestCase):
         proc = subprocess.run(
             ['git', '-c', 'user.name=t', '-c', 'user.email=t@t',
              '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main', *args],
-            cwd=str(cwd), check=False, capture_output=True, text=True,
+            cwd=str(cwd), check=False, capture_output=True, text=True, env=self.env,
         )
         if proc.returncode != 0:
             raise AssertionError(f'git {args} failed: {proc.stderr}')
@@ -118,7 +122,7 @@ class DoneTasksTest(GitRepoCase):
         self.make_feat(('Temper-Task: e/1',))
         proc = subprocess.run(
             [sys.executable, str(SCRIPTS / 'done_tasks.py'), str(self.repo), 'feat', 'main', 'e'],
-            check=False, capture_output=True, text=True,
+            check=False, capture_output=True, text=True, env=self.env,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(json.loads(proc.stdout), ['1'])
@@ -218,7 +222,7 @@ class CleanupCheckTest(GitRepoCase):
         script = str(SCRIPTS / 'cleanup_check.py')
         refused = subprocess.run(
             [sys.executable, script, str(self.repo), 'feat', '--no-fetch'],
-            check=False, capture_output=True, text=True,
+            check=False, capture_output=True, text=True, env=self.env,
         )
         self.assertEqual(refused.returncode, 1, refused.stderr)
         out = json.loads(refused.stdout)
@@ -228,7 +232,7 @@ class CleanupCheckTest(GitRepoCase):
         self.git(self.repo, 'push', '--quiet', 'origin', 'feat')
         accepted = subprocess.run(
             [sys.executable, script, str(self.repo), 'feat', '--remote', 'origin'],
-            check=False, capture_output=True, text=True,
+            check=False, capture_output=True, text=True, env=self.env,
         )
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         self.assertEqual({k: v for k, v in json.loads(accepted.stdout).items() if k in ('ok', 'reasons')},
@@ -397,13 +401,13 @@ class CleanupCheckTest(GitRepoCase):
         refused = subprocess.run(
             [sys.executable, script, str(self.repo), 'feat', '--worktree', str(wt),
              '--disposable', 'target/'],
-            check=False, capture_output=True, text=True,
+            check=False, capture_output=True, text=True, env=self.env,
         )
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
         accepted = subprocess.run(
             [sys.executable, script, str(self.repo), 'feat', '--worktree', str(wt),
              '--disposable', 'target/', '--disposable', '.env'],
-            check=False, capture_output=True, text=True,
+            check=False, capture_output=True, text=True, env=self.env,
         )
         self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
         self.assertEqual({k: v for k, v in json.loads(accepted.stdout).items() if k in ('ok', 'reasons')},
@@ -448,11 +452,11 @@ class RebasedEpicCleanupTest(GitRepoCase):
         self.git(self.repo, 'checkout', '--quiet', 'epic/e')
         proc = subprocess.run(['git', '-C', str(self.repo), '-c', 'user.name=t',
                                '-c', 'user.email=t@t', 'rebase', 'main'],
-                              check=False, capture_output=True, text=True)
+                              check=False, capture_output=True, text=True, env=self.env)
         self.assertNotEqual(proc.returncode, 0, 'the rebase should stop on a conflict')
         (self.repo / 'shared.txt').write_text('a\nb-task\nc\n', encoding='utf-8')
         self.git(self.repo, 'add', 'shared.txt')
-        env = dict(os.environ, GIT_EDITOR='true')
+        env = dict(self.env, GIT_EDITOR='true')
         done = subprocess.run(['git', '-C', str(self.repo), '-c', 'user.name=t',
                                '-c', 'user.email=t@t', 'rebase', '--continue'],
                               check=False, capture_output=True, text=True, env=env)
@@ -525,7 +529,8 @@ class RebasedEpicCleanupTest(GitRepoCase):
     def test_cli_reports_how_and_tip(self):
         proc = subprocess.run(
             [sys.executable, str(SCRIPTS / 'cleanup_check.py'), str(self.repo), 'temper/e/2',
-             '--epic-branch', 'epic/e'], check=False, capture_output=True, text=True)
+             '--epic-branch', 'epic/e'], check=False, capture_output=True, text=True,
+            env=self.env)
         out = json.loads(proc.stdout)
         self.assertEqual((proc.returncode, out['ok'], out['how']), (0, True, 'merge-tree'))
         self.assertEqual(out['tip'], self.git(self.repo, 'rev-parse', 'temper/e/2').strip())
@@ -537,6 +542,36 @@ class RebasedEpicCleanupTest(GitRepoCase):
         for n in ('2', '3'):
             self.assertEqual(self.check(f'temper/e/{n}', worktree=str(self.wt / n),
                                         epic_branch='epic/e'), (True, []))
+
+    def judged(self, branch, worktree, **kw):
+        """check()'s answer, and how many times it judged a commit against the target."""
+        with mock.patch.object(cleanup_check, '_on_target', wraps=cleanup_check._on_target) as spy:
+            result = self.check(branch, worktree=worktree, **kw)
+        return result, spy.call_count
+
+    def test_a_worktree_at_the_branch_tip_is_judged_once(self):
+        wt = str(self.wt / '2')
+        self.git(self.repo, 'worktree', 'add', '--quiet', wt, 'temper/e/2')
+        self.assertEqual(self.judged('temper/e/2', wt, epic_branch='epic/e'), ((True, []), 1))
+        # Refused the same way, still judged once.
+        (ok, reasons), n = self.judged('temper/e/2', wt)
+        self.assertFalse(ok)
+        self.assertEqual(n, 1)
+        self.assertTrue(any(r.startswith('branch temper/e/2 is not on origin') for r in reasons))
+        self.assertTrue(any(r.startswith(f'worktree {wt} HEAD') for r in reasons), reasons)
+
+    def test_a_worktree_off_the_branch_tip_is_judged_as_well(self):
+        wt = self.wt / '2'
+        self.git(self.repo, 'worktree', 'add', '--quiet', str(wt), 'temper/e/2')
+        self.git(wt, 'checkout', '--quiet', '--detach')
+        (wt / 'local.txt').write_text('on no branch\n', encoding='utf-8')
+        self.git(wt, 'add', 'local.txt')
+        self.git(wt, 'commit', '--quiet', '-m', 'local work')
+        # The tip passes; the HEAD, a commit on no branch, is judged on its own and refused.
+        (ok, reasons), n = self.judged('temper/e/2', str(wt), epic_branch='epic/e')
+        self.assertEqual((ok, n), (False, 2))
+        self.assertEqual(len(reasons), 1)
+        self.assertTrue(reasons[0].startswith(f'worktree {wt} HEAD'), reasons)
 
     def test_detached_tmp_worktree_of_rebased_work_is_ok(self):
         self.git(self.repo, 'worktree', 'add', '--quiet', '--detach', str(self.wt / 'tmp'),
@@ -675,7 +710,7 @@ class PatchIdRobustnessTest(GitRepoCase):
 
     def test_diff_opts_env_cannot_make_different_work_match(self):
         self.scenario()
-        with mock.patch.dict(os.environ, {'GIT_DIFF_OPTS': '--unified=0'}):
+        with mock.patch.dict(os.environ, dict(self.env, GIT_DIFF_OPTS='--unified=0'), clear=True):
             self.assertFalse(cleanup_check.check(str(self.repo), 'task', fetch=True)[0])
 
 

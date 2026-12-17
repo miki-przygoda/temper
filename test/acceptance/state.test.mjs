@@ -12,6 +12,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gitEnv } from '../env.mjs';
 import { runWorkflow } from '../harness.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -124,7 +125,7 @@ test('STATE-17 setup writes .temper/project.md with the gates, host, specs dir, 
   // Follow the skill in a throwaway git repo.
   const repo = mkdtempSync(join(tmpdir(), 'temper-state-project-'));
   t.after(() => rmSync(repo, { recursive: true, force: true }));
-  execFileSync('git', ['init', '-q', repo]);
+  execFileSync('git', ['init', '-q', repo], { env: gitEnv() });
   mkdirSync(join(repo, '.temper'));
   copyFileSync(join(ROOT, 'templates', 'project.md'), join(repo, '.temper', 'project.md'));
   const path = join(repo, '.temper', 'project.md');

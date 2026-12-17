@@ -18,6 +18,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests_py.env import passed_env
+
 ROOT = Path(__file__).resolve().parent.parent.parent
 HOOKS_JSON = ROOT / 'hooks' / 'hooks.json'
 TEMPLATE = (ROOT / 'templates' / 'preferences.md').read_text(encoding='utf-8')
@@ -71,9 +73,7 @@ class HookSandbox(unittest.TestCase):
         self._tmp.cleanup()
 
     def env(self, config=True):
-        env = {k: v for k, v in os.environ.items()
-               if k not in ('CLAUDE_CONFIG_DIR', 'CLAUDE_PLUGIN_ROOT')}
-        env['HOME'] = str(self.home)
+        env = passed_env(HOME=str(self.home))
         if config is True:
             env['CLAUDE_CONFIG_DIR'] = str(self.config)
         elif config:

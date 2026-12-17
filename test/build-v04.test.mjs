@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gitEnv, passedEnv } from './env.mjs';
 import { loadLib, runWorkflow } from './harness.mjs';
 import { SCENARIOS, snapshotOf } from './fixtures/v04-scenarios.mjs';
 
@@ -188,7 +189,7 @@ function generate(stage, args) {
   const argsFile = join(dir, 'args.json');
   const out = join(dir, 'out.js');
   writeFileSync(argsFile, JSON.stringify(args));
-  const r = spawnSync('python3', [join(ROOT, 'scripts/run_script.py'), stage, argsFile, out], { encoding: 'utf8' });
+  const r = spawnSync('python3', [join(ROOT, 'scripts/run_script.py'), stage, argsFile, out], { env: passedEnv(), encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   return { dir, out };
 }
@@ -479,6 +480,14 @@ test('an implementer that finds a symlink says owns symlink, and the block carri
   assert.deepEqual(off.result.blocked[0], { id: 'a', reason: 'owns symlink: x' });
 });
 
+test('the symlink self-check is written once, and its question is one constant the build matches', () => {
+  const src = ['lib.js', 'build.js', 'stabilise.js', 'publish.js'].map((f) => readFileSync(join(ROOT, 'src', f), 'utf8')).join('\n');
+  const count = (needle) => src.split(needle).length - 1;
+  assert.equal(count('resolves to itself'), 1, 'one text helper');
+  assert.equal(count("'owns symlink:'"), 1, 'one constant');
+  assert.equal(count('owns symlink:'), 1, 'the build and the prompts use the constant');
+});
+
 test('more than max is refused, and max defaults to 3', async () => {
   await refusedBy(['p/1', 'p/2', 'p/3', 'p/4']);
   await refusedBy(['p/1', 'p/2'], { owns_widen: { max: 1 } });
@@ -686,7 +695,8 @@ test('the changelog section for 0.4.0 lists task_checks and every new field', ()
 function inRepo(files, command) {
   const dir = mkdtempSync(join(tmpdir(), 'temper-widen-'));
   try {
-    const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: dir, encoding: 'utf8' });
+    const env = gitEnv();
+    const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: dir, env, encoding: 'utf8' });
     git('init', '-q');
     for (const [path, content] of Object.entries(files)) {
       mkdirSync(dirname(join(dir, path)), { recursive: true });
@@ -697,7 +707,7 @@ function inRepo(files, command) {
     git('commit', '-qm', 'x');
     git('branch', 'temper/e/a');
     git('branch', 'epic/e');
-    const r = spawnSync('sh', ['-c', command], { cwd: dir, encoding: 'utf8' });
+    const r = spawnSync('sh', ['-c', command], { cwd: dir, env, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout;
   } finally {

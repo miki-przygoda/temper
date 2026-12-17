@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 
 import temper_paths  # noqa: E402
 from temper_paths import DEFAULT_PREFERENCES, parse_preferences, state_dir  # noqa: E402
+from tests_py.env import passed_env  # noqa: E402
 
 
 def _load(name, path):
@@ -172,7 +173,7 @@ class StatuslineTest(TempConfig):
         result = subprocess.run(
             [sys.executable, str(ROOT / 'statusline' / 'temper_statusline.py')],
             input='not json', capture_output=True, text=True, timeout=10,
-            env={**os.environ, **self.env})
+            env=passed_env(self.env))
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, '')
 
@@ -202,6 +203,24 @@ class InstallTest(TempConfig):
         expected = "python3 '%s'" % (self.state / 'bin' / 'temper_statusline.py')
         self.assertEqual(self.read_settings()['statusLine'],
                          {'type': 'command', 'command': expected})
+
+    def test_command_runs_from_a_config_path_with_quotes_and_shell_syntax(self):
+        # Claude Code runs the command with a shell: a `'` in the path must not end the quoting,
+        # and nothing in the path may run.
+        odd = self.config / "it's $(touch pwned) `touch pwned2`"
+        odd.mkdir()
+        self.env = {'CLAUDE_CONFIG_DIR': str(odd)}
+        self.state = odd / 'temper'
+        self.settings = odd / 'settings.json'
+        self.write_settings({})
+        self.install()
+        self.wrap('printf wrapped')
+        command = self.read_settings()['statusLine']['command']
+        result = subprocess.run(['sh', '-c', command], input='{}', capture_output=True, text=True,
+                                timeout=10, cwd=str(self.config), env=passed_env(self.env))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'wrapped')
+        self.assertEqual([p.name for p in self.config.iterdir()], [odd.name])
 
     def test_second_install_keeps_the_wrapped_command(self):
         self.write_settings({'theme': 'dark', 'statusLine': {'type': 'command', 'command': 'mine.sh'}})
@@ -335,13 +354,13 @@ class InstallTest(TempConfig):
         result = subprocess.run(
             [sys.executable, str(self.state / 'bin' / 'temper_statusline.py')],
             input=json.dumps({'rate_limits': RATE_LIMITS}), capture_output=True, text=True,
-            timeout=10, env={**os.environ, **self.env})
+            timeout=10, env=passed_env(self.env))
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, 'wrapped')
         self.assertTrue((self.state / 'limits.json').is_file())
 
     def test_cli_prints_json(self):
-        env = {**os.environ, **self.env}
+        env = passed_env(self.env)
         script = str(ROOT / 'scripts' / 'install_statusline.py')
         for action, installed in (('install', True), ('status', True), ('uninstall', False)):
             result = subprocess.run([sys.executable, script, action], capture_output=True,

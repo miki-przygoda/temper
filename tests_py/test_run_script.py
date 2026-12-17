@@ -11,6 +11,7 @@ SCRIPT = ROOT / 'scripts' / 'run_script.py'
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 import run_script  # noqa: E402
+from tests_py.env import passed_env  # noqa: E402
 
 
 class RunScriptCase(unittest.TestCase):
@@ -23,7 +24,7 @@ class RunScriptCase(unittest.TestCase):
     def run_cli(self, *argv):
         return subprocess.run(
             [sys.executable, str(SCRIPT), *argv],
-            check=False, capture_output=True, text=True,
+            check=False, capture_output=True, text=True, env=passed_env(),
         )
 
     def write_args(self, text):
@@ -95,7 +96,7 @@ class BlocksReportCase(unittest.TestCase):
     def report(self, *extra):
         return subprocess.run(
             [sys.executable, str(ROOT / 'scripts' / 'blocks_report.py'), str(self.tmp), *extra],
-            check=False, capture_output=True, text=True,
+            check=False, capture_output=True, text=True, env=passed_env(),
         )
 
     def test_counts_per_epic_week_and_cause_plus_relaunches(self):
@@ -131,7 +132,7 @@ class BlocksReportCase(unittest.TestCase):
     def test_missing_specs_dir_exits_1(self):
         proc = subprocess.run(
             [sys.executable, str(ROOT / 'scripts' / 'blocks_report.py'), str(self.tmp / 'none')],
-            check=False, capture_output=True, text=True,
+            check=False, capture_output=True, text=True, env=passed_env(),
         )
         self.assertEqual(proc.returncode, 1)
         self.assertIn('none', proc.stderr)
