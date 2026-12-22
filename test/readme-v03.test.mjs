@@ -31,9 +31,9 @@ test('the README requires Python 3.10', () => {
   assert.match(ci, /Node 20 with Python 3\.10/);
 });
 
-test('plugin.json and the README say 0.4.4', () => {
-  assert.equal(JSON.parse(read('.claude-plugin/plugin.json')).version, '0.4.4');
-  assert.match(README, /^v0\.4\.4, early\./m);
+test('plugin.json and the README say 0.4.5', () => {
+  assert.equal(JSON.parse(read('.claude-plugin/plugin.json')).version, '0.4.5');
+  assert.match(README, /^v0\.4\.5, early\./m);
 });
 
 test('the design spec has amendments A22 to A29, each citing the v0.3 spec', () => {
