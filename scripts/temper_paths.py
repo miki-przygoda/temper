@@ -67,3 +67,28 @@ def load_preferences(env=os.environ):
     except FileNotFoundError:
         return dict(DEFAULT_PREFERENCES)
     return parse_preferences(text)
+
+
+def write_atomic(path, text, keep_mode=False):
+    """Write `text` to `path` through a temporary file in the same directory, so a reader sees
+    the old file or the new one, never half of one. The temporary file is created 0600 and
+    removed on failure; with keep_mode, an existing file's mode is kept."""
+    # Imported here: the prompt hook and the statusline load this module on every prompt and
+    # refresh, and most of those never write.
+    import shutil
+    import tempfile
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix='.' + path.name + '-', suffix='.tmp', dir=str(path.parent))
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        if keep_mode and path.exists():
+            shutil.copymode(str(path), tmp)
+        os.replace(tmp, str(path))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise

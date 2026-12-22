@@ -5,13 +5,13 @@
 // A test that fails because of the product is skipped with "acceptance-failing: <id>".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { flat, frontEntries, section } from '../text.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
-const flat = (s) => s.replace(/\s+/g, ' ');
 
 const RUN = read('skills/run/SKILL.md');
 const PLAN = read('skills/plan/SKILL.md');
@@ -20,30 +20,7 @@ const PROJECT = read('templates/project.md');
 const SLOTS = read('templates/gate-slots.md');
 const README = read('README.md');
 
-const section = (text, start, end) => {
-  const i = text.indexOf(start);
-  assert.ok(i >= 0, `section ${start}`);
-  const j = end ? text.indexOf(end, i + start.length) : -1;
-  return text.slice(i, j >= 0 ? j : undefined);
-};
 
-// The front block of a template, as {key: {value, comment}} with the comment lines just above it.
-function frontBlock(text) {
-  const lines = text.split('\n');
-  const fences = lines.map((l, i) => (l.trim() === '---' ? i : -1)).filter((i) => i >= 0);
-  assert.ok(fences.length >= 2, 'a front block');
-  const out = {};
-  let comment = [];
-  for (const raw of lines.slice(fences[0] + 1, fences[1])) {
-    const line = raw.trim();
-    if (line.startsWith('#')) { comment.push(line.slice(1).trim()); continue; }
-    if (!line.includes(':')) continue;
-    const k = line.slice(0, line.indexOf(':')).trim();
-    out[k] = { value: line.slice(line.indexOf(':') + 1).trim(), comment: comment.join(' ') };
-    comment = [];
-  }
-  return out;
-}
 
 const STAGE4 = flat(section(RUN, '## Stage 4', '## Stage 5'));
 const STAGE5 = flat(section(RUN, '## Stage 5', '## Status and the board'));
@@ -51,7 +28,7 @@ const STAGE3 = flat(section(RUN, '## Stage 3', '## Blocked items'));
 const SETUP_PROJECT = flat(section(SETUP, '## 6. The project'));
 
 test('HEAD-01 the project template has sweeps, gate_slots, flaky and an optional build rule section', () => {
-  const fb = frontBlock(PROJECT);
+  const fb = frontEntries(PROJECT);
   assert.ok(fb.sweeps, 'sweeps key');
   assert.equal(fb.sweeps.value, '2', 'sweeps defaults to 2');
   assert.match(fb.sweeps.comment, /\b2\b/);

@@ -12,7 +12,8 @@
 // A test that fails because of the product is skipped with "acceptance-failing: <id>".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { flat, frontBlock, section } from '../text.mjs';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -23,32 +24,13 @@ import { passedEnv } from '../env.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 const readJson = (p) => JSON.parse(read(p));
-const flat = (s) => s.replace(/\s+/g, ' ');
 
 const SKILL = Object.fromEntries(
   ['temper', 'setup', 'ground', 'plan', 'run', 'cleanup'].map((n) => [n, read(`skills/${n}/SKILL.md`)]),
 );
 const README = read('README.md');
 
-const section = (text, start, end) => {
-  const i = text.indexOf(start);
-  assert.ok(i >= 0, `section ${start}`);
-  const j = end ? text.indexOf(end, i + start.length) : -1;
-  return text.slice(i, j >= 0 ? j : undefined);
-};
 
-function frontBlock(text) {
-  const lines = text.split('\n');
-  const fences = lines.map((l, i) => (l.trim() === '---' ? i : -1)).filter((i) => i >= 0);
-  assert.ok(fences.length >= 2, 'a front block');
-  const out = {};
-  for (const raw of lines.slice(fences[0] + 1, fences[1])) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#') || !line.includes(':')) continue;
-    out[line.slice(0, line.indexOf(':')).trim()] = line.slice(line.indexOf(':') + 1).trim();
-  }
-  return out;
-}
 
 // The rows of the first markdown table after `heading` in `text`, as arrays of cell strings.
 function tableRows(text, heading) {
@@ -208,7 +190,7 @@ test('SKILLS-PACKAGING-02 installing temper from this marketplace installs super
   assert.match(setup, /Do nothing else until it is installed/);
 
   if (!hasClaude || !NETWORK) {
-    t.diagnostic('claude is not on PATH or TEMPER_ACCEPTANCE_NETWORK is not 1: the live install was not run');
+    t.skip('claude is not on PATH or TEMPER_ACCEPTANCE_NETWORK is not 1: the live install was not run');
     return;
   }
   // The real CLI: install temper alone, and superpowers comes with it; both are enabled and temper loads.
@@ -237,7 +219,7 @@ test('SKILLS-PACKAGING-03 the README adds the marketplace, then installs temper@
   assert.ok(market.plugins.some((p) => p.name === 'temper' && p.source === './'));
 
   if (!hasClaude || !NETWORK) {
-    t.diagnostic('claude is not on PATH or TEMPER_ACCEPTANCE_NETWORK is not 1: the live install was not run');
+    t.skip('claude is not on PATH or TEMPER_ACCEPTANCE_NETWORK is not 1: the live install was not run');
     return;
   }
   // The README's steps, with this checkout as the marketplace, in a throwaway config.
@@ -282,7 +264,7 @@ test('SKILLS-PACKAGING-04 claude plugin validate --strict passes, with author de
   assert.ok(words.length >= 40, `README has ${words.length} words`);
 
   if (!hasClaude) {
-    t.diagnostic('claude is not on PATH: validate was not run');
+    t.skip('claude is not on PATH: validate was not run');
     return;
   }
   const sb = claudeSandbox(t);

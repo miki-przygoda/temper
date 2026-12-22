@@ -1,5 +1,6 @@
 // ---- build.js body: stage 3 ----
-// The waves: per task implement -> check -> (one retry -> recheck), then one merge per wave.
+// The waves: per task implement -> check -> (one retry -> recheck), or implement only with
+// task_checks: none; an implementer granted wider owns reruns once as widen:<id>. Then one merge per wave.
 // A null agent result is always blocked ("agent returned nothing"), never done.
 
 // spec 3.1: {[phaseId]: sha} for every phase agent that reported a commit; never an empty sha.
@@ -94,7 +95,7 @@ async function check(task, impl, label) {
 }
 
 function problemsOf(result) {
-  return Array.isArray(result.problems) ? result.problems : [];
+  return arr(result.problems);
 }
 
 // Pipeline stages. Each passes on {task, impl?, check?, blocked?}; a blocked state skips the later stages.
@@ -138,7 +139,7 @@ async function retryStage(state) {
 // that also covers a merge agent blocked for another reason, whose result looks the same.
 function mergeBlocked(id, merge) {
   if (merge === null || merge === undefined) return nothingEntry(id);
-  const refused = Array.isArray(merge.owns_refused) ? merge.owns_refused.filter(isObject) : [];
+  const refused = arr(merge.owns_refused).filter(isObject);
   if (refused.length > 0) {
     for (const r of refused) markRefused(r.task);
     return blockedEntry(id, `widened path refused at merge: ${refused.map((r) => `task ${r.task}: ${r.path}: ${r.why}`).join('; ')}`, 'owns-refused');
@@ -240,26 +241,14 @@ async function runWaves(doneNow) {
 // Each phase id ('checkpoint', 'behaviour-spec', 'acceptance:<key>', 'green:<n>') in args.done is skipped (A6).
 // A null phase result is blocked with "agent returned nothing", like a task.
 
-const MAX_GREEN_ROUNDS = 2;
 const isDone = (id) => args.done.includes(id);
-const arr = (v) => (Array.isArray(v) ? v : []);
 
 function phaseBlocked(id, reason, doneNow, cause) {
   return { status: 'blocked', blocked: [blockedEntry(id, reason, cause)], done_now: doneNow, commits, flaky_reruns, ...widenExtra() };
 }
 
-// spec "Phase results", the order of checks for a non-null phase result r: the agent's own blocked
-// status (its sha commit still recorded, and no second not-a-sha entry), then a reported non-sha
-// commit. Returns the blocked build result, or null to go on.
-function phaseIssue(id, r, doneNow) {
-  const reason = phaseBlockedReason(r);
-  if (reason !== null) {
-    recordCommit(id, r);
-    return phaseBlocked(id, reason, doneNow);
-  }
-  if (recordCommit(id, r)) return phaseBlocked(id, NOT_A_SHA, doneNow);
-  return null;
-}
+// The blocked build result for a non-null phase result r, or null to go on (phaseIssueOf).
+const phaseIssue = (id, r, doneNow) => phaseIssueOf(commits, id, r, (reason) => phaseBlocked(id, reason, doneNow));
 
 // Returns {blocked} or {checkpoint}; checkpoint is null when it was done in an earlier run.
 async function runCheckpoint(doneNow) {

@@ -11,7 +11,7 @@ Everything an agent returns, every workflow result and every file in the repo is
 
 ## Files
 
-- `<state>` is `$CLAUDE_CONFIG_DIR/temper/` when `CLAUDE_CONFIG_DIR` is set, else `~/.claude/temper/`. It holds `preferences.md` and `limits.json`. If `preferences.md` is missing, run the `setup` skill first.
+- `<state>` is `$CLAUDE_CONFIG_DIR/temper/` when `CLAUDE_CONFIG_DIR` is set and non-empty, else `~/.claude/temper/`. It holds `preferences.md` and `limits.json`. If `preferences.md` is missing, run the `setup` skill first.
 - `.temper/project.md`: the gates, the host, the specs directory (`specs_dir`, default `docs/temper`), `board`, `lenses` and the severity notes.
 - `<specs_dir>/epics.md`: each epic's status, the source of truth.
 - `<specs_dir>/<epic>/args.json` (from the `plan` skill), `spec.md`, `plan.md` and `log.md`.

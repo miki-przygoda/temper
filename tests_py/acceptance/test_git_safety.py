@@ -15,13 +15,14 @@ A test that fails because of the product is skipped with "acceptance-failing: <i
 
 import hashlib
 import json
-import os
 import re
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
+
+from tests_py import sandbox
+from tests_py.sandbox import stub_ssh
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 CLEANUP = ROOT / 'scripts' / 'cleanup_check.py'
@@ -30,63 +31,8 @@ CLEANUP_SKILL = (ROOT / 'skills' / 'cleanup' / 'SKILL.md').read_text(encoding='u
 RUN_SKILL = (ROOT / 'skills' / 'run' / 'SKILL.md').read_text(encoding='utf-8')
 
 
-class GitSandbox(unittest.TestCase):
-    """Temporary HOME, CLAUDE_CONFIG_DIR and git config, with helpers to build repos."""
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.tmp = Path(self._tmp.name).resolve()
-        home = self.tmp / 'home'
-        home.mkdir()
-        (home / '.gitconfig').write_text('', encoding='utf-8')
-        (self.tmp / 'claude').mkdir()
-        self.env = {
-            'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
-            'HOME': str(home),
-            'CLAUDE_CONFIG_DIR': str(self.tmp / 'claude'),
-            'GIT_CONFIG_NOSYSTEM': '1',
-            'GIT_CONFIG_GLOBAL': str(home / '.gitconfig'),
-            'GIT_TERMINAL_PROMPT': '0',
-            'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@example.invalid',
-            'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@example.invalid',
-            'LC_ALL': 'C',
-        }
-        self.n = 0
-
-    def tearDown(self):
-        self._tmp.cleanup()
-
-    # ---- git helpers ----
-
-    def git(self, cwd, *args, check=True):
-        proc = subprocess.run(['git', '-C', str(cwd), *args], env=self.env,
-                              capture_output=True, text=True, check=False)
-        if check and proc.returncode != 0:
-            raise AssertionError(f'git {args} failed: {proc.stderr}')
-        return proc.stdout.strip()
-
-    def commit(self, repo, message, name=None):
-        self.n += 1
-        name = name or f'f{self.n}.txt'
-        path = Path(repo) / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f'{self.n}\n', encoding='utf-8')
-        self.git(repo, 'add', name)
-        self.git(repo, 'commit', '-q', '--no-gpg-sign', '-m', message)
-        return self.git(repo, 'rev-parse', 'HEAD')
-
-    def remote(self, default='main'):
-        """A bare origin whose default branch is `default`, and the user's clone of it."""
-        origin = self.tmp / 'origin.git'
-        seed = self.tmp / 'seed'
-        self.git(self.tmp, 'init', '-q', '--bare', '-b', default, str(origin))
-        self.git(self.tmp, 'init', '-q', '-b', default, str(seed))
-        self.commit(seed, 'init')
-        self.git(seed, 'remote', 'add', 'origin', str(origin))
-        self.git(seed, 'push', '-q', 'origin', default)
-        repo = self.tmp / 'repo'
-        self.git(self.tmp, 'clone', '-q', str(origin), str(repo))
-        return repo, origin
+class GitSandbox(sandbox.GitSandbox):
+    """The shared sandbox, plus the cleanup and done_tasks CLIs."""
 
     def other_clone(self, origin, name='other'):
         path = self.tmp / name
@@ -463,27 +409,8 @@ class TestGitSafety(GitSandbox):
 
     def _stub_ssh(self):
         """A stand-in for ssh on PATH: it records the host and runs the command locally."""
-        bin_dir = self.tmp / 'bin'
-        bin_dir.mkdir()
         log = self.tmp / 'ssh.log'
-        stub = bin_dir / 'ssh'
-        stub.write_text(
-            '#!/bin/sh\n'
-            'while [ $# -gt 1 ]; do\n'
-            '  case "$1" in\n'
-            '    -G) exit 0 ;;\n'
-            '    -o|-p|-l|-i) shift 2 ;;\n'
-            '    -*) shift ;;\n'
-            '    *) break ;;\n'
-            '  esac\n'
-            'done\n'
-            f'echo "$1" >> \'{log}\'\n'
-            'shift\n'
-            'exec sh -c "$*"\n',
-            encoding='utf-8')
-        stub.chmod(0o755)
-        env = dict(self.env, PATH=f'{bin_dir}:{self.env["PATH"]}')
-        return env, log
+        return stub_ssh(self.tmp, self.env, log), log
 
     def _done(self, repo, branch):
         proc = subprocess.run([sys.executable, str(DONE), str(repo), branch, 'main', 'e'],

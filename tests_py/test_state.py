@@ -2,7 +2,9 @@ import importlib.util
 import json
 import os
 import shutil
+import signal
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -150,6 +152,8 @@ class StatuslineTest(TempConfig):
         text = json.dumps({'cwd': '/x'})
         self.assertEqual(statusline.main(text, self.env), text)
 
+    # The give-up tests wait out the timeout, so they shorten it: what they check is that it is kept.
+    @mock.patch.object(statusline, 'WRAPPED_TIMEOUT_S', 0.2)
     def test_slow_wrapped_command_gives_up_and_limits_are_written(self):
         self.wrap('sleep 5')
         start = time.monotonic()
@@ -158,12 +162,117 @@ class StatuslineTest(TempConfig):
         self.assertEqual(out, '')
         self.assertEqual(self.limits()['five_hour']['resets_at'], 1792868400)
 
+    @mock.patch.object(statusline, 'WRAPPED_TIMEOUT_S', 0.2)
     def test_slow_wrapped_child_holding_the_pipe_gives_up(self):
         self.wrap('sleep 5; echo late')
         start = time.monotonic()
         out = statusline.main('{}', self.env)
         self.assertLess(time.monotonic() - start, 3)
         self.assertEqual(out, '')
+
+    @mock.patch.object(statusline, 'WRAPPED_TIMEOUT_S', 0.2)
+    def test_slow_wrapped_command_leaves_no_child_running(self):
+        pid_file = self.config / 'wrapped.pid'
+        self.wrap("sleep 30 & echo $! > '%s'; wait" % pid_file)
+        self.assertEqual(statusline.main('{}', self.env), '')
+        child = int(pid_file.read_text(encoding='utf-8'))
+        # A killed orphan is reaped by init, not by us: wait for that, briefly.
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            if time.monotonic() > deadline:
+                self.fail('the wrapped command\'s sleep outlived the timeout')
+            time.sleep(0.05)
+
+    @mock.patch.object(statusline, 'WRAPPED_TIMEOUT_S', 0.2)
+    def test_slow_wrapped_command_gives_up_despite_a_detached_child_on_its_stdout(self):
+        # A child in a session of its own is outside the process group the timeout kills, and it
+        # keeps the wrapped command's stdout open: giving up must not wait for it.
+        holder = self.config / 'holder.py'
+        pid_file = self.config / 'holder.pid'
+        holder.write_text(
+            'import os, sys, time\n'
+            'os.setsid()\n'
+            'with open(sys.argv[1] + ".tmp", "w") as f:\n'
+            '    f.write(str(os.getpid()))\n'
+            'os.rename(sys.argv[1] + ".tmp", sys.argv[1])\n'
+            'time.sleep(8)\n', encoding='utf-8')
+        self.wrap("'%s' '%s' '%s' &" % (sys.executable, holder, pid_file))
+        start = time.monotonic()
+        try:
+            out = statusline.main('{}', self.env)
+            took = time.monotonic() - start
+        finally:
+            # Before tearDown removes the pid file's directory.
+            self._kill_pid_in(pid_file)
+        self.assertLess(took, 3)
+        self.assertEqual(out, '')
+
+    def _kill_pid_in(self, pid_file):
+        deadline = time.monotonic() + 5
+        while not pid_file.is_file() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        try:
+            os.kill(int(pid_file.read_text(encoding='utf-8')), signal.SIGKILL)
+        except (OSError, ValueError):
+            pass
+
+    def test_wrapped_command_keeps_the_controlling_terminal(self):
+        # The script runs in a pty.fork() child: a session leader with the pty as its controlling
+        # terminal, as Claude Code's statusline has its terminal. (Opening a tty as a session
+        # leader gives it one on Linux but not on macOS; pty.fork() does on both.)
+        try:
+            import fcntl
+            import pty
+            import select
+            import termios
+        except ImportError as e:
+            self.skipTest('no pty here: %s' % e)
+        if shutil.which('stty') is None:
+            self.skipTest('no stty here')
+        self.wrap('stty size </dev/tty')
+        input_file = self.config / 'input.json'
+        input_file.write_text('{}', encoding='utf-8')
+        argv = [sys.executable, str(ROOT / 'statusline' / 'temper_statusline.py')]
+        env = passed_env(self.env)
+        try:
+            pid, master = pty.fork()
+        except OSError as e:
+            self.skipTest('no pty here: %s' % e)
+        if pid == 0:
+            try:
+                # Set before the exec, so the size is there before anything reads it.
+                fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 132, 0, 0))
+                fd = os.open(str(input_file), os.O_RDONLY)
+                os.dup2(fd, 0)
+                os.close(fd)
+                os.execve(argv[0], argv, env)
+            finally:
+                os._exit(127)
+        output = b''
+        deadline = time.monotonic() + 10
+        try:
+            while time.monotonic() < deadline:
+                ready, _, _ = select.select([master], [], [], 0.1)
+                if not ready:
+                    continue
+                try:
+                    chunk = os.read(master, 1024)
+                except OSError:  # EIO on Linux once the child has gone
+                    break
+                if not chunk:
+                    break
+                output += chunk
+        finally:
+            os.close(master)
+            if time.monotonic() >= deadline:
+                os.kill(pid, signal.SIGKILL)
+            _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0)
+        self.assertEqual(output.decode('utf-8', 'replace').strip(), '40 132')
 
     def test_wrapped_command_nonzero_exit_still_returns_its_output(self):
         self.wrap('printf partial; exit 3')

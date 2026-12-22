@@ -34,7 +34,7 @@ async function sweepAndVerify(lenses, alreadyFixed, labelPrefix) {
       if (reviewBlocked !== null) return { reviewBlocked, pairs: [] };
       // A second-sweep id is put into the second: namespace, whatever the reviewer wrote, so its
       // fix:<id> trailer always marks a second-sweep fix (spec 3.9, SECOND-CONTROL-FLOW-7).
-      const all = (Array.isArray(review.findings) ? review.findings : []).filter(hasInputAndWrongResult)
+      const all = arr(review.findings).filter(hasInputAndWrongResult)
         .map((f) => (second && typeof f.id === 'string' && !isSecondId(f.id) ? { ...f, id: `${SECOND_PREFIX}${f.id}` } : f));
       // An id that doesn't match ID_RE never reaches a prompt, a label or a fix:<id> trailer, and
       // done_tasks.py would never read its trailer back (SECOND-SAFETY-4): that finding goes
@@ -64,14 +64,14 @@ async function sweepAndVerify(lenses, alreadyFixed, labelPrefix) {
       continue;
     }
     if (lensResult.reviewBlocked) {
-      blocked.push({ id: `${labelPrefix}review:${lenses[i]}`, reason: lensResult.reviewBlocked });
+      blocked.push(blockedEntry(`${labelPrefix}review:${lenses[i]}`, lensResult.reviewBlocked));
       continue;
     }
     if (lensResult.badIds) {
-      blocked.push({ id: `${labelPrefix}review:${lenses[i]}`, reason: 'a finding id did not match ID_RE; that finding was not verified' });
+      blocked.push(blockedEntry(`${labelPrefix}review:${lenses[i]}`, 'a finding id did not match ID_RE; that finding was not verified'));
     }
     if (lensResult.secondIds) {
-      blocked.push({ id: `${labelPrefix}review:${lenses[i]}`, reason: `a first-sweep finding id started with ${SECOND_PREFIX}; that finding was not verified` });
+      blocked.push(blockedEntry(`${labelPrefix}review:${lenses[i]}`, `a first-sweep finding id started with ${SECOND_PREFIX}; that finding was not verified`));
     }
     for (const { finding, verdict } of lensResult.pairs) {
       if (!verdict) {
@@ -127,7 +127,7 @@ const lostSecondIds = savedSecond ? [] : args.done
   .filter(isSecondFix);
 
 // One agent per finding, one after another, skipping fixes whose trailer is already in done.
-// A null result (the agent died or was skipped) counts as blocked. Returns the ids it handled.
+// A null result (the agent died or was skipped) counts as blocked. Returns the ids it fixed.
 async function fixLoop(findings, out) {
   const handled = [];
   for (const f of sortFindings(findings)) {
@@ -136,12 +136,12 @@ async function fixLoop(findings, out) {
     // spec 3.6: the listed flaky tests it reran once and saw pass.
     out.flaky_reruns.push(...flakyRerunsOf(`fix:${f.id}`, r));
     // spec 3.1, 8: the sha each fix agent reported, only a hex sha; any other value blocks the fix.
-    if (recordSha(out.commits, `fix:${f.id}`, r)) out.blocked.push({ id: f.id, reason: NOT_A_SHA });
+    if (recordSha(out.commits, `fix:${f.id}`, r)) out.blocked.push(blockedEntry(f.id, NOT_A_SHA));
     else if (!r) out.blocked.push(nothingEntry(f.id));
     else if (r.status === 'fixed') { out.fixed.push(f.id); handled.push(f.id); }
     else if (r.status === 'reverted') out.reverted.push(f.id);
     else if (r.status === 'contract') out.contract_items.push(f.id);
-    else out.blocked.push({ id: f.id, reason: r.note || 'blocked' });
+    else out.blocked.push(blockedEntry(f.id, r.note || 'blocked'));
   }
   return handled;
 }
@@ -174,8 +174,9 @@ async function regressEach(ids, phaseTitle = 'Fix') {
   const regressions = [];
   const blocked = [];
   for (const [i, r] of results.entries()) {
+    const reason = r ? phaseBlockedReason(r) : null;
     if (!r) blocked.push(nothingEntry(`regress:fix:${ids[i]}`));
-    else if (phaseBlockedReason(r) !== null) blocked.push({ id: `regress:fix:${ids[i]}`, reason: phaseBlockedReason(r) });
+    else if (reason !== null) blocked.push(blockedEntry(`regress:fix:${ids[i]}`, reason));
     else if (Array.isArray(r.regressions)) regressions.push(...r.regressions);
   }
   return { regressions, blocked };
@@ -210,7 +211,7 @@ if (out.blocked.length > 0 || firstRegressions.length > 0) {
 
 phase('Second sweep');
 if (lostSecondIds.length > 0) {
-  out.blocked.push({ id: 'second-sweep', reason: 'done but args.second_sweep_findings missing' });
+  out.blocked.push(blockedEntry('second-sweep', 'done but args.second_sweep_findings missing'));
   const r = await regressEach(lostSecondIds, 'Second sweep');
   out.blocked.push(...r.blocked);
   return {

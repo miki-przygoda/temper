@@ -2,17 +2,8 @@
 // known issues (the version and CONTROL-FLOW-6 moved to readme-v03.test.mjs), the design spec's amendments A14 to A21, and the v0.2 behaviour lines.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { flat, read, section } from './text.mjs';
 
-const read = (p) => readFileSync(fileURLToPath(new URL(`../${p}`, import.meta.url)), 'utf8');
-const flat = (s) => s.replace(/\s+/g, ' ');
-const section = (text, start, end) => {
-  const i = text.indexOf(start);
-  assert.ok(i >= 0, `section ${start}`);
-  const j = text.indexOf(end, i + start.length);
-  return text.slice(i, j >= 0 ? j : undefined);
-};
 
 const README = read('README.md');
 const DESIGN = read('docs/specs/2026-10-24-temper-design.md');
@@ -28,11 +19,8 @@ test("the README's known issues list only what v0.2 left open", () => {
   assert.match(known, /never by editing a generated script/);
 });
 
-test('the README says what ends an overnight run, and the stages name sweeps', () => {
-  const night = flat(section(README, '## Overnight runs', '\n## '));
-  assert.match(night, /every agent belongs to the head's session/i);
-  assert.match(night, /closing (that|the head's) session ends the run/i);
-  assert.match(night, /build host/);
+// What ends an overnight run is HEAD-20's (acceptance/head-v02.test.mjs).
+test('the README stages name sweeps', () => {
   assert.match(flat(section(README, '## The stages', '\n## ')), /`sweeps: 1`/);
 });
 

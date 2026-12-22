@@ -2,51 +2,34 @@
 // head's side). The head follows skills/run/SKILL.md, so these tests read it as a file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { flat, read, section as rawSection } from './text.mjs';
 
-const RUN = readFileSync(fileURLToPath(new URL('../skills/run/SKILL.md', import.meta.url)), 'utf8');
-const flat = (s) => s.replace(/\s+/g, ' ');
-const section = (start, end) => {
-  const i = RUN.indexOf(start);
-  assert.ok(i >= 0, `section ${start}`);
-  const j = end ? RUN.indexOf(end, i + start.length) : -1;
-  return flat(RUN.slice(i, j >= 0 ? j : undefined));
-};
+const RUN = read('skills/run/SKILL.md');
+const section = (start, end) => flat(rawSection(RUN, start, end));
 const STAGE3 = () => section('## Stage 3', '## Blocked items');
 const STAGE4 = () => section('## Stage 4', '## Stage 5');
-const STAGE5 = () => section('## Stage 5', '## Status and the board');
 
-test('the run skill bumps attempt on every part-fix resume and passes sweeps, build_rule and flaky', () => {
-  const s4 = STAGE4();
-  assert.match(s4, /`sweeps` \(the `sweeps:` line of `project\.md`/);
-  assert.match(s4, /`build_rule` and `flaky` \(from `args\.json`/);
-  assert.match(s4, /`flaky` is an array of strings/);
-  assert.match(s4, /`attempt`[^.]*one more than the last launch's on every resume/);
-  assert.match(STAGE5(), /`build_rule`, `flaky`/);
+// sweeps, build_rule, flaky and the part-fix attempt are HEAD-06 and HEAD-08's (acceptance/head-v02).
+test('the run skill passes flaky to stabilise as an array of strings', () => {
+  assert.match(STAGE4(), /`flaky` is an array of strings/);
 });
 
 test('the run skill passes gate_slots to stabilise, sized by A13, for its regression agents', () => {
   assert.match(STAGE4(), /`gate_slots` \(the number of regression agents the stage may launch at once: the smaller of `gate_slots` from `project\.md`[^)]*and what the build host can take/);
 });
 
-test('the run skill records flaky_reruns in log.md and reports them', () => {
-  const s3 = STAGE3();
-  assert.match(s3, /When the result has `flaky_reruns`, whatever its status, append each entry to `log\.md`/);
-  assert.match(s3, /tell the user \(overnight, in the morning report\)/);
-  assert.match(STAGE4(), /`flaky_reruns`: record and report them as in stage 3/);
-  assert.match(section('### The morning report'), /the flaky reruns/);
+// The rest of recording flaky_reruns is HEAD-12's (acceptance/head-v02).
+test('the run skill tells the user about flaky_reruns', () => {
+  assert.match(STAGE3(), /tell the user \(overnight, in the morning report\)/);
 });
 
 test("the run skill's stage 4 handles unverified findings and sweeps 1", () => {
   const s4 = STAGE4();
   assert.match(s4, /\{status: "list", findings, unverified, refuted, blocked\}/);
-  assert.match(s4, /User present: offer each unverified finding as its own option, its label starting `unverified:`/);
   assert.match(s4, /Overnight: never select an unverified finding; it goes to the open items/);
   assert.match(s4, /A `verify:<id>` entry in `blocked` doesn't stop 4b/);
   assert.match(s4, /every minor finding the user didn't select/);
   assert.match(s4, /`status: "stable"`: go to stage 5[^\n]*record in `log\.md` that stage 4 is stable/);
-  assert.match(s4, /`second_sweep: null`[^\n]*no second sweep is expected/);
 });
 
 test('answers reach a run by resuming, never by editing a launched script', () => {

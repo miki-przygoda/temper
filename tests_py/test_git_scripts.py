@@ -427,8 +427,30 @@ class RebasedEpicCleanupTest(GitRepoCase):
         self.git(self.repo, 'add', name)
         self.git(self.repo, 'commit', '--quiet', '-m', subject)
 
+    # The history is the same for every test and takes some 25 git runs, a rebase among them: the
+    # first test builds it, and every test then starts from a copy of that origin and clone.
+    _template = None
+
     def setUp(self):
         super().setUp()
+        cls = type(self)
+        if cls._template is None:
+            self.build_history()
+            template = Path(tempfile.mkdtemp(prefix='temper-git-template-'))
+            cls.addClassCleanup(shutil.rmtree, template, ignore_errors=True)
+            shutil.copytree(self.origin, template / 'origin.git', symlinks=True)
+            shutil.copytree(self.repo, template / 'work', symlinks=True)
+            cls._template = template
+        else:
+            shutil.rmtree(self.origin)
+            shutil.rmtree(self.repo)
+            shutil.copytree(cls._template / 'origin.git', self.origin, symlinks=True)
+            shutil.copytree(cls._template / 'work', self.repo, symlinks=True)
+            self.git(self.repo, 'remote', 'set-url', 'origin', str(self.origin))
+        self.wt = self.tmp / 'wts'
+        self.wt.mkdir()
+
+    def build_history(self):
         self.write_commit('shared.txt', 'a\nb\nc\n', 'shared file')
         self.git(self.repo, 'push', '--quiet', 'origin', 'main')
         self.git(self.repo, 'checkout', '--quiet', '-b', 'epic/e')
@@ -464,8 +486,6 @@ class RebasedEpicCleanupTest(GitRepoCase):
         self.git(self.repo, 'checkout', '--quiet', 'main')
         self.git(self.repo, 'merge', '--quiet', '--ff-only', 'epic/e')
         self.git(self.repo, 'push', '--quiet', 'origin', 'main')
-        self.wt = self.tmp / 'wts'
-        self.wt.mkdir()
 
     def check(self, branch, **kw):
         return cleanup_check.check(str(self.repo), branch, fetch=True, **kw)

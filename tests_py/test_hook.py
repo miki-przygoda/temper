@@ -47,6 +47,11 @@ class DecideTest(unittest.TestCase):
         self.assertIn("permission mode is 'default'", text)
         self.assertNotIn('keyword', text)
 
+    def test_slash_command_without_a_mode_names_it_unknown(self):
+        text = prompt_submit.decide({'prompt': '/temper:build'}, prefs_off)
+        self.assertIn("permission mode is 'unknown'", text)
+        self.assertNotIn("'None'", text)
+
     def test_slash_command_in_auto_mode_is_silent(self):
         self.assertIsNone(prompt_submit.decide({'prompt': '/temper:build', 'permission_mode': 'auto'}, prefs_off))
 

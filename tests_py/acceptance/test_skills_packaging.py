@@ -11,14 +11,14 @@ A test that fails because of the product is skipped with "acceptance-failing: <i
 """
 
 import json
-import os
 import re
 import shlex
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
+
+from tests_py.sandbox import GitSandbox
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 DONE = ROOT / 'scripts' / 'done_tasks.py'
@@ -41,57 +41,7 @@ def epic_dir_command(skill, epic_dir):
     return shlex.split(m.group(1).replace('<root>/<epic>', str(epic_dir)))
 
 
-class Sandbox(unittest.TestCase):
-
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.tmp = Path(self._tmp.name).resolve()
-        home = self.tmp / 'home'
-        home.mkdir()
-        (home / '.gitconfig').write_text('', encoding='utf-8')
-        (self.tmp / 'claude').mkdir()
-        self.env = {
-            'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
-            'HOME': str(home),
-            'CLAUDE_CONFIG_DIR': str(self.tmp / 'claude'),
-            'GIT_CONFIG_NOSYSTEM': '1',
-            'GIT_CONFIG_GLOBAL': str(home / '.gitconfig'),
-            'GIT_TERMINAL_PROMPT': '0',
-            'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@example.invalid',
-            'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@example.invalid',
-            'LC_ALL': 'C',
-        }
-        self.n = 0
-
-    def tearDown(self):
-        self._tmp.cleanup()
-
-    def git(self, cwd, *args, check=True):
-        proc = subprocess.run(['git', '-C', str(cwd), *args], env=self.env,
-                              capture_output=True, text=True, check=False)
-        if check and proc.returncode != 0:
-            raise AssertionError(f'git {args} failed: {proc.stderr}')
-        return proc.stdout.strip() if check else proc
-
-    def commit(self, repo, message):
-        self.n += 1
-        name = f'f{self.n}.txt'
-        (Path(repo) / name).write_text(f'{self.n}\n', encoding='utf-8')
-        self.git(repo, 'add', name)
-        self.git(repo, 'commit', '-q', '--no-gpg-sign', '-m', message)
-        return self.git(repo, 'rev-parse', 'HEAD')
-
-    def remote(self):
-        origin = self.tmp / 'origin.git'
-        seed = self.tmp / 'seed'
-        self.git(self.tmp, 'init', '-q', '--bare', '-b', 'main', str(origin))
-        self.git(self.tmp, 'init', '-q', '-b', 'main', str(seed))
-        self.commit(seed, 'init')
-        self.git(seed, 'remote', 'add', 'origin', str(origin))
-        self.git(seed, 'push', '-q', 'origin', 'main')
-        repo = self.tmp / 'repo'
-        self.git(self.tmp, 'clone', '-q', str(origin), str(repo))
-        return repo, origin
+class Sandbox(GitSandbox):
 
     def script(self, path, *args):
         return subprocess.run([sys.executable, str(path), *map(str, args)], cwd=str(self.tmp),

@@ -11,6 +11,6 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test $(find test -name '*.test.mjs' | sort) &&python3 -m unittest discover -s tests_py -t ."
+    "test": "node --test $(find test -name '*.test.mjs' | sort) && find tests_py -name 'test_*.py' | sort | sed 's|\\.py$||; s|/|.|g' | xargs -P \"$(getconf _NPROCESSORS_ONLN)\" -n 1 python3 -m unittest"
   }
 }

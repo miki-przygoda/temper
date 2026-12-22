@@ -2,17 +2,9 @@
 // The head follows the skills as files, so these tests read them as text.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { flat, read, section as rawSection } from './text.mjs';
 
-const read = (p) => readFileSync(fileURLToPath(new URL(`../${p}`, import.meta.url)), 'utf8');
-const flat = (s) => s.replace(/\s+/g, ' ');
-const section = (text, start, end) => {
-  const i = text.indexOf(start);
-  assert.ok(i >= 0, `section ${start}`);
-  const j = end ? text.indexOf(end, i + start.length) : -1;
-  return flat(text.slice(i, j >= 0 ? j : undefined));
-};
+const section = (text, start, end) => flat(rawSection(text, start, end));
 const PLAN = read('skills/plan/SKILL.md');
 const SETUP = read('skills/setup/SKILL.md');
 

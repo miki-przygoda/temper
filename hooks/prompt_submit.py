@@ -33,6 +33,8 @@ def decide(hook_input, prefs):
         lines.append(KEYWORD_LINE)
     mode = hook_input.get('permission_mode')
     if mode != 'auto':
+        # An input without the field (or with a non-string one) names no mode: say so, not 'None'.
+        mode = mode if isinstance(mode, str) and mode else 'unknown'
         lines.append(MODE_LINE.format(mode=mode))
     return '\n'.join(lines) if lines else None
 

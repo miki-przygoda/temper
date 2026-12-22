@@ -12,13 +12,13 @@ A test that fails because of the product is skipped with "acceptance-failing: <i
 
 import json
 import os
-import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from tests_py.env import passed_env
+from tests_py.sandbox import copy_plugin
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 HOOKS_JSON = ROOT / 'hooks' / 'hooks.json'
@@ -61,8 +61,7 @@ class HookSandbox(unittest.TestCase):
         self.work.mkdir()
         # Claude Code runs the plugin from its cache; a space in the path checks the quoting.
         self.plugin = self.tmp / 'plugin cache' / 'temper' / 'temper' / '0.1.0'
-        shutil.copytree(str(ROOT), str(self.plugin), ignore=shutil.ignore_patterns(
-            '.git', 'node_modules', '__pycache__', 'test', 'tests_py'))
+        copy_plugin(self.plugin)
 
     def tearDown(self):
         for path in self.tmp.rglob('*'):
@@ -274,14 +273,18 @@ class HookAcceptance(HookSandbox):
         # Unreadable preferences.md.
         self.write_prefs(self.config, 'on')
         os.chmod(str(prefs), 0)
-        if not os.access(str(prefs), os.R_OK):
+        with self.subTest('unreadable preferences.md'):
+            if os.access(str(prefs), os.R_OK):
+                self.skipTest('mode 0 is still readable here (root): not checked')
             for data in (prompt, keyword):
                 self.assert_not_blocking(*self.run_hook(data)[:2])
         os.chmod(str(prefs), 0o600)
 
         # Unreadable state directory.
         os.chmod(str(state), 0)
-        if not os.access(str(state), os.R_OK | os.X_OK):
+        with self.subTest('unreadable state directory'):
+            if os.access(str(state), os.R_OK | os.X_OK):
+                self.skipTest('mode 0 is still readable here (root): not checked')
             for data in (prompt, keyword):
                 self.assert_not_blocking(*self.run_hook(data)[:2])
         os.chmod(str(state), 0o700)

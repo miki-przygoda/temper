@@ -149,7 +149,7 @@ Five regressions were proven. Each was reproduced a second time with an independ
 
 ### Second-sweep findings this run did not touch (minors, left for the owner)
 
-- SECOND-SAFETY-9 (statusline timeout leaves children running).
+- SECOND-SAFETY-9 (statusline timeout leaves children running): fixed later, after 0.4.4 (CHANGELOG.md, Unreleased). The wrapped command runs in its own process group, which the timeout kills.
 - SECOND-CONTROL-FLOW-3 (no fix of its own; c1c1857's ID_RE check removes its cause).
 - SECOND-CONTROL-FLOW-8 (runWaves ignores `merge.merged`).
 - SECOND-TESTS-DOCS-6, 7, 8, 9 and 10 (run-skill blocked reasons, the empty 4a selection, args.contracts, the strict result checks, untested prompt lines).

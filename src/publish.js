@@ -12,17 +12,8 @@ const publishDone = args.done;
 const commits = {};
 const blockedAt = (id, reason, cause) => ({ status: 'blocked', blocked: [blockedEntry(id, reason, cause)], commits });
 
-// spec "Phase results", the order of checks for a non-null docs or evidence result r: the agent's
-// own blocked status (its sha commit still recorded), then a reported non-sha commit.
-function phaseIssue(id, r) {
-  const reason = phaseBlockedReason(r);
-  if (reason !== null) {
-    recordSha(commits, id, r);
-    return blockedAt(id, reason);
-  }
-  if (recordSha(commits, id, r)) return blockedAt(id, NOT_A_SHA);
-  return null;
-}
+// The blocked result for a non-null docs or evidence result r, or null to go on (phaseIssueOf).
+const phaseIssue = (id, r) => phaseIssueOf(commits, id, r, (reason) => blockedAt(id, reason));
 
 function firstLine(text) {
   return typeof text === 'string' ? text.split('\n')[0].trim() : '';
@@ -55,7 +46,8 @@ phase('Gate');
 const gate = await agent(gatePrompt(args), { schema: GATE_SCHEMA, label: 'gate', phase: 'Gate' });
 // A gate agent that returned blocked (its throwaway worktree could not be used, for one) never ran
 // the gate: blocked with its reason, so the resume reruns it (test-strength-and-docs-01).
-if (gate && phaseBlockedReason(gate) !== null) return blockedAt('gate', phaseBlockedReason(gate));
+const gateBlocked = gate ? phaseBlockedReason(gate) : null;
+if (gateBlocked !== null) return blockedAt('gate', gateBlocked);
 // Green means passed and a real exit status of 0; anything else is not green (spec 8).
 if (!gate || gate.passed !== true || gate.exit_status !== 0) return { status: 'gate_failed', gate, commits };
 

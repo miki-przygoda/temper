@@ -7,6 +7,7 @@
 // "acceptance-failing: <id>".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { flat, frontBlock, section } from '../text.mjs';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,27 +28,7 @@ const SKILL = {
 };
 const README = read('README.md');
 
-const section = (text, start, end) => {
-  const i = text.indexOf(start);
-  assert.ok(i >= 0, `section ${start}`);
-  const j = end ? text.indexOf(end, i + start.length) : -1;
-  return text.slice(i, j >= 0 ? j : undefined);
-};
-const flat = (s) => s.replace(/\s+/g, ' ');
 
-function frontBlock(text) {
-  const lines = text.split('\n');
-  const fences = lines.map((l, i) => (l.trim() === '---' ? i : -1)).filter((i) => i >= 0);
-  assert.ok(fences.length >= 2, 'a front block');
-  const out = {};
-  for (const raw of lines.slice(fences[0] + 1, fences[1])) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#') || !line.includes(':')) continue;
-    const k = line.slice(0, line.indexOf(':')).trim();
-    out[k] = line.slice(line.indexOf(':') + 1).trim();
-  }
-  return out;
-}
 
 // Every agent does what its prompt asks and succeeds.
 function responder() {

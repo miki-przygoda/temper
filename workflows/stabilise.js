@@ -116,20 +116,25 @@ function checkGates(gates, errors) {
     errors.push('gates must be {quick, full}');
     return;
   }
-  for (const k of ['quick', 'full']) {
+  // baseline is optional: the gate the baseline agent runs; missing means gates.quick.
+  for (const k of ['quick', 'full', 'baseline']) {
+    if (k === 'baseline' && gates[k] === undefined) continue;
     if (!isNonEmptyString(gates[k])) errors.push(`gates.${k} must be a non-empty string`);
     else if (runsPrivileged(gates[k])) {
       errors.push(`gates.${k} must not run sudo, doas, su or pkexec (spec 8: no privileged commands)`);
     }
   }
-  // Optional: the gate the baseline agent runs; missing means gates.quick.
-  if (gates.baseline !== undefined) {
-    if (!isNonEmptyString(gates.baseline)) errors.push('gates.baseline must be a non-empty string');
-    else if (runsPrivileged(gates.baseline)) {
-      errors.push('gates.baseline must not run sudo, doas, su or pkexec (spec 8: no privileged commands)');
-    }
+}
+
+// An optional integer arg: missing, or an integer >= min.
+function checkInteger(args, key, min, errors) {
+  if (args[key] !== undefined && !(Number.isInteger(args[key]) && args[key] >= min)) {
+    errors.push(`${key} must be an integer >= ${min}`);
   }
 }
+
+// A list an agent reported, or [] when it isn't one (agent text is data).
+const arr = (v) => (Array.isArray(v) ? v : []);
 
 // baseline: 'launch' runs the gate on the epic branch's tip once, before the first wave with pending
 // tasks; 'off' or missing runs nothing. tip is the sha the head read, and baseline_attempt the counter
@@ -140,9 +145,7 @@ function checkBaseline(args, errors) {
   }
   if (args.tip !== undefined && !isSha(args.tip)) errors.push('tip must be a hex sha');
   else if (args.baseline === 'launch' && args.tip === undefined) errors.push('tip is required when baseline is launch');
-  if (args.baseline_attempt !== undefined && !(Number.isInteger(args.baseline_attempt) && args.baseline_attempt >= 0)) {
-    errors.push('baseline_attempt must be an integer >= 0');
-  }
+  checkInteger(args, 'baseline_attempt', 0, errors);
 }
 
 function checkDone(done, errors) {
@@ -229,9 +232,7 @@ function checkTask(t, i, errors) {
 
 // The build's, stabilise's and publish's optional attempt counter: missing means 0.
 function checkAttempt(args, errors) {
-  if (args.attempt !== undefined && !(Number.isInteger(args.attempt) && args.attempt >= 0)) {
-    errors.push('attempt must be an integer >= 0');
-  }
+  checkInteger(args, 'attempt', 0, errors);
 }
 
 // The attempt line that ends the checkpoint and later phase prompts, the publish prompts (and the
@@ -241,10 +242,11 @@ function attemptText(args) {
   return `Run attempt ${args.attempt ?? 0}.`;
 }
 
+// The to-green rounds stage 3 runs before it asks about what still fails.
+const MAX_GREEN_ROUNDS = 2;
+
 function checkGateSlots(args, errors) {
-  if (args.gate_slots !== undefined && !(Number.isInteger(args.gate_slots) && args.gate_slots >= 1)) {
-    errors.push('gate_slots must be an integer >= 1');
-  }
+  checkInteger(args, 'gate_slots', 1, errors);
 }
 
 // stop_after: where the build returns status 'stopped'. It reaches no prompt, so a launch without it
@@ -995,7 +997,8 @@ function throwawayText(args, label, keepUntracked = false) {
 }
 
 // What every agent with a throwaway worktree returns when it cannot do its task. The workflow takes
-// any status but "done" as a blocked entry with the agent's id and reason, never a clean result.
+// any status but "done" as a blocked entry with the agent's id and reason, never a clean result; the
+// one exception is the verifier of a minor finding, which stage 4 lists as unverified, not blocked.
 const THROWAWAY_BLOCKED = 'If you cannot do this task (your throwaway worktree cannot be used, for one), return status "blocked" with the reason in reason, and send every other required field empty ("", [], false or 0; a verdict sends the finding\'s severity). Otherwise return status "done".';
 
 // spec 3.1: merge and phase agents share one epic worktree with the epic branch checked out
@@ -1045,6 +1048,18 @@ function phaseBlockedReason(r) {
   return isNonEmptyString(r.reason) ? r.reason : 'phase returned status ' + r.status;
 }
 
+// spec "Phase results", the order of checks for a non-null phase result r: the agent's own blocked
+// status (its sha commit still recorded, and no second not-a-sha entry), then a reported non-sha
+// commit. Returns block(reason) for the stage's blocked result, or null to go on.
+function phaseIssueOf(commits, id, r, block) {
+  const reason = phaseBlockedReason(r);
+  if (reason !== null) {
+    recordSha(commits, id, r);
+    return block(reason);
+  }
+  return recordSha(commits, id, r) ? block(NOT_A_SHA) : null;
+}
+
 // The epic's folder in the specs directory: the folder that holds its log (spec 3.3, specs_dir).
 function epicDir(args) {
   const i = args.log.lastIndexOf('/');
@@ -1080,7 +1095,7 @@ const NO_RERUN = 'This is the full gate: it is never rerun. A failing test, flak
 // spec 3.6: an agent's reported flaky_reruns as [{id, test, gate}], id being its label. Agent text is
 // data: an entry without a non-empty test and a string gate is dropped.
 function flakyRerunsOf(id, result) {
-  const list = result && Array.isArray(result.flaky_reruns) ? result.flaky_reruns : [];
+  const list = arr(result && result.flaky_reruns);
   return list
     .filter((r) => isObject(r) && isNonEmptyString(r.test) && typeof r.gate === 'string')
     .map((r) => ({ id, test: r.test, gate: r.gate }));
@@ -1249,7 +1264,7 @@ function greenPrompt(failing, round, args, markedToo = false) {
     .map((f) => (typeof f === 'string' ? `- ${f}` : `- ${f.id}: ${f.observed}`))
     .join('\n');
   return `${withRules(args, [
-    `You run to-green round ${round} of at most 2 for epic ${args.epic}, on \`${args.branch}\`. The spec is ${args.spec}; the behaviour spec is ${epicDir(args)}/behaviour.md.`,
+    `You run to-green round ${round} of at most ${MAX_GREEN_ROUNDS} for epic ${args.epic}, on \`${args.branch}\`. The spec is ${args.spec}; the behaviour spec is ${epicDir(args)}/behaviour.md.`,
     `The failing behaviours:\n${list || '- (none listed)'}`,
     markedToo
       ? 'Some acceptance groups ran in an earlier run, so their failures are not listed: every test still marked `acceptance-failing: <id>` in the repo is a failing behaviour too.'
@@ -1333,7 +1348,7 @@ function regressPrompt(fixId, args) {
     `A regression counts only when it reproduces on the current tip of \`${args.branch}\` as well; give both reproductions.`,
     THROWAWAY_BLOCKED,
     'Return the regressions, each with the fix id and the evidence.',
-  ])}\n\nRun attempt ${args.attempt ?? 0}.`;
+  ])}\n\n${attemptText(args)}`;
 }
 
 function docsPrompt(args) {
@@ -1423,7 +1438,7 @@ async function sweepAndVerify(lenses, alreadyFixed, labelPrefix) {
       if (reviewBlocked !== null) return { reviewBlocked, pairs: [] };
       // A second-sweep id is put into the second: namespace, whatever the reviewer wrote, so its
       // fix:<id> trailer always marks a second-sweep fix (spec 3.9, SECOND-CONTROL-FLOW-7).
-      const all = (Array.isArray(review.findings) ? review.findings : []).filter(hasInputAndWrongResult)
+      const all = arr(review.findings).filter(hasInputAndWrongResult)
         .map((f) => (second && typeof f.id === 'string' && !isSecondId(f.id) ? { ...f, id: `${SECOND_PREFIX}${f.id}` } : f));
       // An id that doesn't match ID_RE never reaches a prompt, a label or a fix:<id> trailer, and
       // done_tasks.py would never read its trailer back (SECOND-SAFETY-4): that finding goes
@@ -1453,14 +1468,14 @@ async function sweepAndVerify(lenses, alreadyFixed, labelPrefix) {
       continue;
     }
     if (lensResult.reviewBlocked) {
-      blocked.push({ id: `${labelPrefix}review:${lenses[i]}`, reason: lensResult.reviewBlocked });
+      blocked.push(blockedEntry(`${labelPrefix}review:${lenses[i]}`, lensResult.reviewBlocked));
       continue;
     }
     if (lensResult.badIds) {
-      blocked.push({ id: `${labelPrefix}review:${lenses[i]}`, reason: 'a finding id did not match ID_RE; that finding was not verified' });
+      blocked.push(blockedEntry(`${labelPrefix}review:${lenses[i]}`, 'a finding id did not match ID_RE; that finding was not verified'));
     }
     if (lensResult.secondIds) {
-      blocked.push({ id: `${labelPrefix}review:${lenses[i]}`, reason: `a first-sweep finding id started with ${SECOND_PREFIX}; that finding was not verified` });
+      blocked.push(blockedEntry(`${labelPrefix}review:${lenses[i]}`, `a first-sweep finding id started with ${SECOND_PREFIX}; that finding was not verified`));
     }
     for (const { finding, verdict } of lensResult.pairs) {
       if (!verdict) {
@@ -1516,7 +1531,7 @@ const lostSecondIds = savedSecond ? [] : args.done
   .filter(isSecondFix);
 
 // One agent per finding, one after another, skipping fixes whose trailer is already in done.
-// A null result (the agent died or was skipped) counts as blocked. Returns the ids it handled.
+// A null result (the agent died or was skipped) counts as blocked. Returns the ids it fixed.
 async function fixLoop(findings, out) {
   const handled = [];
   for (const f of sortFindings(findings)) {
@@ -1525,12 +1540,12 @@ async function fixLoop(findings, out) {
     // spec 3.6: the listed flaky tests it reran once and saw pass.
     out.flaky_reruns.push(...flakyRerunsOf(`fix:${f.id}`, r));
     // spec 3.1, 8: the sha each fix agent reported, only a hex sha; any other value blocks the fix.
-    if (recordSha(out.commits, `fix:${f.id}`, r)) out.blocked.push({ id: f.id, reason: NOT_A_SHA });
+    if (recordSha(out.commits, `fix:${f.id}`, r)) out.blocked.push(blockedEntry(f.id, NOT_A_SHA));
     else if (!r) out.blocked.push(nothingEntry(f.id));
     else if (r.status === 'fixed') { out.fixed.push(f.id); handled.push(f.id); }
     else if (r.status === 'reverted') out.reverted.push(f.id);
     else if (r.status === 'contract') out.contract_items.push(f.id);
-    else out.blocked.push({ id: f.id, reason: r.note || 'blocked' });
+    else out.blocked.push(blockedEntry(f.id, r.note || 'blocked'));
   }
   return handled;
 }
@@ -1563,8 +1578,9 @@ async function regressEach(ids, phaseTitle = 'Fix') {
   const regressions = [];
   const blocked = [];
   for (const [i, r] of results.entries()) {
+    const reason = r ? phaseBlockedReason(r) : null;
     if (!r) blocked.push(nothingEntry(`regress:fix:${ids[i]}`));
-    else if (phaseBlockedReason(r) !== null) blocked.push({ id: `regress:fix:${ids[i]}`, reason: phaseBlockedReason(r) });
+    else if (reason !== null) blocked.push(blockedEntry(`regress:fix:${ids[i]}`, reason));
     else if (Array.isArray(r.regressions)) regressions.push(...r.regressions);
   }
   return { regressions, blocked };
@@ -1599,7 +1615,7 @@ if (out.blocked.length > 0 || firstRegressions.length > 0) {
 
 phase('Second sweep');
 if (lostSecondIds.length > 0) {
-  out.blocked.push({ id: 'second-sweep', reason: 'done but args.second_sweep_findings missing' });
+  out.blocked.push(blockedEntry('second-sweep', 'done but args.second_sweep_findings missing'));
   const r = await regressEach(lostSecondIds, 'Second sweep');
   out.blocked.push(...r.blocked);
   return {
