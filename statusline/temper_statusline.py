@@ -1,8 +1,8 @@
 """temper's statusline: records the usage limits, then shows the user's own statusline.
 
 Claude Code runs this with the statusline JSON on stdin. When the input holds
-``rate_limits``, they are written to ``<state>/limits.json``; otherwise the
-earlier file is left alone. If the user had a statusline before temper, its
+``rate_limits`` with a five-hour or seven-day value, they are written to
+``<state>/limits.json``; otherwise the earlier file is left alone. If the user had a statusline before temper, its
 command (saved in ``<state>/wrapped-statusline.json``) gets the same input and
 its output is printed. It is given up on after 2 seconds. Nothing here ever
 fails loudly: on any error the script prints nothing and exits 0.

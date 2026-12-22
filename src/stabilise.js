@@ -127,7 +127,7 @@ const lostSecondIds = savedSecond ? [] : args.done
   .filter(isSecondFix);
 
 // One agent per finding, one after another, skipping fixes whose trailer is already in done.
-// A null result (the agent died or was skipped) counts as blocked. Returns the ids it handled.
+// A null result (the agent died or was skipped) counts as blocked. Returns the ids it fixed.
 async function fixLoop(findings, out) {
   const handled = [];
   for (const f of sortFindings(findings)) {

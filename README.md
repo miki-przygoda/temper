@@ -19,7 +19,7 @@ A Claude Code plugin that takes a piece of work from idea, to spec, to plan, to 
 
 ---
 
-You do the thinking: what to build and why. temper turns that into a spec and a plan, then runs the build with agents. It checks the result against tests written from the spec rather than from the code, fixes it to green, reviews it once, and opens the PR.
+You do the thinking: what to build and why. temper turns that into a spec and a plan, then runs the build with agents. It checks the result against tests written from the spec rather than from the code, fixes it to green, reviews it (two sweeps by default, one if you ask), and opens the PR.
 
 It never merges, never deletes work that isn't on the remote, and never runs privileged commands.
 
@@ -30,7 +30,7 @@ Asking agents to review and fix code over and over doesn't converge: each round 
 1. Build an MVP, task by task, with only a quick check per task.
 2. Write a behaviour spec from the documents, not the code, and acceptance tests from that.
 3. Fix to green in at most two rounds.
-4. Then one review sweep, one careful fix wave with a regression check per fix, and a hard stop.
+4. Then a review sweep, one careful fix wave with a regression check per fix, one more sweep (unless you set `sweeps: 1`), and a hard stop.
 
 ## How it works
 
@@ -128,7 +128,7 @@ Stage 4 runs two sweeps by default. `sweeps: 1` in `.temper/project.md` gives on
 
 `/temper:run` is the usual way into stages 3 to 5: it fills `args.done` from the commit trailers, launches each workflow, answers blocked questions from the spec (or asks you), and pushes only when the rules below allow. The workflows can also be run directly with their args.
 
-Project files live in the specs directory (default `docs/temper/`): `epics.md` is the source of truth for the epics and their status, and each epic has its own folder with `spec.md`, `research.md`, `plan.md`, `args.json` and `log.md`.
+Project files live in the specs directory (default `docs/temper/`): `epics.md` is the source of truth for the epics and their status, and each epic has its own folder with `spec.md`, `research.md`, `plan.md`, `args.json` and `log.md`, and, as the stages run, `behaviour.md` (stage 3), `owner-steps.sh`, `owner-checklist.md` and `pr-body.md` (stage 5).
 
 ## Where your state lives
 
@@ -138,14 +138,14 @@ Your own state lives in `$CLAUDE_CONFIG_DIR/temper/` when `CLAUDE_CONFIG_DIR` is
 - `bin/`: the copied statusline script (the plugin's own path changes with every version);
 - `wrapped-statusline.json` and `settings.backup.json`: your previous statusline and a backup of your settings, from the statusline install.
 
-It lives outside the plugin, so an update never overwrites it. Each project keeps `.temper/project.md` (the gates, the build host and its clone, the specs directory, the ignored files cleanup may delete, severity notes, extra review lenses, board mirroring) and its worktrees under `.temper/worktrees/`. With an ssh build host, the agents work in the host's clone (`host_clone`, an absolute or `~/` path written the same way as `<root>`, outside `<root>/<epic>/`), and the head keeps the epic branch the same on both sides with `scripts/host_sync.py` (amendment A12). It pushes its copy of the epic branch to that clone before every launch (on the first, that carries the spec and plan) and right after each commit of its own. It fetches back before it reads the finished tasks, before it commits and before any push: into a private namespace, `refs/temper/host/`, moving each local branch only by a fast-forward, in its worktree when it is checked out. Anything that isn't a fast-forward stops the run; nothing is forced. `sh scripts/ssh_host_smoke.sh <host>` checks that git side end to end against a real host, in throwaway repos it removes afterwards (`--local` runs the same check against a local directory, and runs in `npm test`).
+It lives outside the plugin, so an update never overwrites it. Each project keeps `.temper/project.md` (the gates, the build host and its clone, the specs directory, the ignored files cleanup may delete, severity notes, extra review lenses, board mirroring, the number of sweeps and gate slots, flaky tests, and the opt-ins: per-task checks, a baseline gate, implementer causes and owns widening; `templates/project.md` explains each line) and its worktrees under `.temper/worktrees/`. With an ssh build host, the agents work in the host's clone (`host_clone`, an absolute or `~/` path written the same way as `<root>`, outside `<root>/<epic>/`), and the head keeps the epic branch the same on both sides with `scripts/host_sync.py` (amendment A12). It pushes its copy of the epic branch to that clone before every launch (on the first, that carries the spec and plan) and right after each commit of its own. It fetches back before it reads the finished tasks, before it commits and before any push: into a private namespace, `refs/temper/host/`, moving each local branch only by a fast-forward, in its worktree when it is checked out. Anything that isn't a fast-forward stops the run; nothing is forced. `sh scripts/ssh_host_smoke.sh <host>` checks that git side end to end against a real host, in throwaway repos it removes afterwards (`--local` runs the same check against a local directory, and runs in `npm test`).
 
 To change a preference, ask Claude to change it ("temper may push without asking", "make the morning report 06:30"), or to undo or specialise a choice. Claude edits `preferences.md` for you. A preference that contradicts one of the fixed rules below is explained and not saved.
 
 ## Overnight runs
 
 An overnight run goes on while you sleep, through usage-limit resets. Before it starts, the head checks:
-- **auto mode** is on (temper's prompt hook warns when it isn't);
+- **auto mode** is on (temper's prompt hook warns when it isn't, on a prompt that starts with `/temper`, or one that names temper when the keyword trigger is on);
 - **`autoContinueAtUsageLimit`**, if you want it. It's optional: on, the session carries on by itself after a usage-limit reset; off, the run waits at the limit until the next scheduled check-in resumes it;
 - **the statusline** is installed and `limits.json` is fresh. temper's statusline writes the reset times to `limits.json` and wraps any statusline you already had, so yours still shows. Setup asks before installing it;
 - **wakeups** are approved in your preferences. The head schedules a check-in 2 minutes after each five-hour reset, resumes the run and answers what it can.
@@ -180,9 +180,9 @@ Run them with `CLAUDE_CONFIG_DIR` set to a temporary directory, so nothing touch
 
 ## Known issues
 
-Still open after v0.3 (`docs/v1-log.md` has the detail and the redo notes):
+Still open in 0.4.4 (`docs/v1-log.md` and `docs/temper/v0-3/log.md` have the detail and the redo notes):
 - A run stops when the head's Claude Code session closes (see [Overnight runs](#overnight-runs)).
-- TESTS-DOCS-5 (the overnight mode check, a reverted v1 review fix) is deferred: there is still no safe way for the head to refresh the permission mode without a new prompt.
+- SECOND-TESTS-DOCS-5 (the overnight mode check, a reverted v1 review fix) is deferred: there is still no safe way for the head to refresh the permission mode without a new prompt.
 - Some minors from the v1 review are open as well.
 - An agent may leave its throwaway worktree under `tmp/` with uncommitted files. Cleanup then refuses to remove it, and so does the next agent that would reuse it: it returns blocked rather than clean the path. You remove it by hand (failure-paths-and-lifecycle-03 in `docs/temper/v0-3/log.md`). The baseline agent is the exception to the second: untracked files in its own worktree don't stop it, and only a tracked change does.
 - Two findings with the same id share one verifier's throwaway path (failure-paths-and-lifecycle-04).

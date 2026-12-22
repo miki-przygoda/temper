@@ -9,7 +9,7 @@ You are the head session. This stage turns one epic's `spec.md` into `plan.md` a
 
 ## 0. Read the inputs
 
-- The state directory is `$CLAUDE_CONFIG_DIR/temper/` when `CLAUDE_CONFIG_DIR` is set and non-empty, else `~/.claude/temper/`. Read `<state>/preferences.md` (for `overnight_without_plan_review`) and `.temper/project.md` (for `specs_dir`, default `docs/temper`, plus `gate_quick`, `gate_full`, `host`, `host_clone`, `board`, `baseline`, `gate_baseline`, `impl_cause`, `owns_widen`, `owns_protected`, `gate_slots`, `flaky` and the `## Build rule` section). If either is missing, invoke `temper:setup` first.
+- The state directory is `$CLAUDE_CONFIG_DIR/temper/` when `CLAUDE_CONFIG_DIR` is set and non-empty, else `~/.claude/temper/`. Read `<state>/preferences.md` (for `overnight_without_plan_review`) and `.temper/project.md` (for `specs_dir`, default `docs/temper`, plus `gate_quick`, `gate_full`, `host`, `host_clone`, `board`, `task_checks`, `baseline`, `gate_baseline`, `impl_cause`, `owns_widen`, `owns_protected`, `gate_slots`, `flaky` and the `## Build rule` section). If either is missing, invoke `temper:setup` first.
 - Read `<specs_dir>/<epic>/spec.md`. If it has open questions, stop and invoke `temper:ground` for that epic instead: a spec is planned only when it has none.
 - Read `<specs_dir>/<epic>/research.md` and the epic's row and contracts in `<specs_dir>/epics.md`.
 - If `gate_quick` or `gate_full` is empty in `project.md`, ask the user for the commands and save them there before planning.
@@ -65,7 +65,7 @@ Write `<specs_dir>/<epic>/args.json`, following `${CLAUDE_PLUGIN_ROOT}/schemas/a
 The build workflow checks `args.json` with `validateBuildArgs` and refuses to start any agent if it's invalid. Check the same rules yourself before saving, so the plan is fixed now and not at launch:
 
 - every task `id` matches `^[a-z0-9][a-z0-9:-]*$` and is unique;
-- no task `id` is a phase id, since phases share the `Temper-Task` trailers: not `checkpoint`, `behaviour-spec`, `docs` or `evidence`, and not starting `acceptance:`, `green:`, `fix:` or `merge:` (use `docs-readme`, not `docs`);
+- no task `id` is a phase id, since phases share the `Temper-Task` trailers: not `checkpoint`, `behaviour-spec`, `docs` or `evidence`, and not starting `acceptance:`, `green:`, `fix:` or `merge:` (use `docs-readme`, not `docs`). Nor is it `epic` or `tmp`, which name the shared epic worktree and the throwaway worktrees' root;
 - every `wave` is an integer of 0 or more;
 - every task has a non-empty `owns`, string arrays `uses` and `provides`, a `title` and a non-empty `text`;
 - **ownership:** no two tasks in the same wave own the same path;

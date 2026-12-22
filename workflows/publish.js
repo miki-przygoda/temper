@@ -1001,7 +1001,8 @@ function throwawayText(args, label, keepUntracked = false) {
 }
 
 // What every agent with a throwaway worktree returns when it cannot do its task. The workflow takes
-// any status but "done" as a blocked entry with the agent's id and reason, never a clean result.
+// any status but "done" as a blocked entry with the agent's id and reason, never a clean result; the
+// one exception is the verifier of a minor finding, which stage 4 lists as unverified, not blocked.
 const THROWAWAY_BLOCKED = 'If you cannot do this task (your throwaway worktree cannot be used, for one), return status "blocked" with the reason in reason, and send every other required field empty ("", [], false or 0; a verdict sends the finding\'s severity). Otherwise return status "done".';
 
 // spec 3.1: merge and phase agents share one epic worktree with the epic branch checked out

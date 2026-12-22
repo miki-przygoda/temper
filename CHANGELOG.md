@@ -1,6 +1,6 @@
 # Changelog
 
-Each release's full record is in `docs/temper/<version>/` (spec, plan, log and PR body), and the design changes are the amendments in `docs/specs/2026-10-24-temper-design.md`.
+0.2 and 0.3 have their full record in `docs/temper/v0-2/` and `docs/temper/v0-3/` (spec, plan, log and PR body), and the design changes up to 0.3.1 are the amendments (A1 to A34) in `docs/specs/2026-10-24-temper-design.md`. From 0.3.1 on, this file is the record.
 
 ## 0.4.4 (17 Dec 2026)
 

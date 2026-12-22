@@ -1,5 +1,6 @@
 // ---- build.js body: stage 3 ----
-// The waves: per task implement -> check -> (one retry -> recheck), then one merge per wave.
+// The waves: per task implement -> check -> (one retry -> recheck), or implement only with
+// task_checks: none; an implementer granted wider owns reruns once as widen:<id>. Then one merge per wave.
 // A null agent result is always blocked ("agent returned nothing"), never done.
 
 // spec 3.1: {[phaseId]: sha} for every phase agent that reported a commit; never an empty sha.

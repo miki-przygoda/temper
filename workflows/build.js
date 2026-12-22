@@ -1001,7 +1001,8 @@ function throwawayText(args, label, keepUntracked = false) {
 }
 
 // What every agent with a throwaway worktree returns when it cannot do its task. The workflow takes
-// any status but "done" as a blocked entry with the agent's id and reason, never a clean result.
+// any status but "done" as a blocked entry with the agent's id and reason, never a clean result; the
+// one exception is the verifier of a minor finding, which stage 4 lists as unverified, not blocked.
 const THROWAWAY_BLOCKED = 'If you cannot do this task (your throwaway worktree cannot be used, for one), return status "blocked" with the reason in reason, and send every other required field empty ("", [], false or 0; a verdict sends the finding\'s severity). Otherwise return status "done".';
 
 // spec 3.1: merge and phase agents share one epic worktree with the epic branch checked out
@@ -1406,7 +1407,8 @@ function gatePrompt(args) {
   ])}\n\n${attemptText(args)}`;
 }
 // ---- build.js body: stage 3 ----
-// The waves: per task implement -> check -> (one retry -> recheck), then one merge per wave.
+// The waves: per task implement -> check -> (one retry -> recheck), or implement only with
+// task_checks: none; an implementer granted wider owns reruns once as widen:<id>. Then one merge per wave.
 // A null agent result is always blocked ("agent returned nothing"), never done.
 
 // spec 3.1: {[phaseId]: sha} for every phase agent that reported a commit; never an empty sha.
