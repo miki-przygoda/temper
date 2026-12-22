@@ -5,11 +5,8 @@
 
 // spec 3.1: {[phaseId]: sha} for every phase agent that reported a commit; never an empty sha.
 // It goes on every result after validation, the blocked ones included. Only a hex sha goes in
-// (spec 8): recordCommit returns true for any other reported value, and the phase blocks.
+// (spec 8): phaseIssue records it and blocks the phase on any other reported value.
 const commits = {};
-function recordCommit(id, result) {
-  return recordSha(commits, id, result);
-}
 
 // spec 3.6: [{id, test, gate}], every listed flaky test an agent reran once and saw pass. Like
 // commits, it goes on every result after validation.
