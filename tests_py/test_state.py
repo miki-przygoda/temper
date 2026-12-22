@@ -150,6 +150,8 @@ class StatuslineTest(TempConfig):
         text = json.dumps({'cwd': '/x'})
         self.assertEqual(statusline.main(text, self.env), text)
 
+    # The give-up tests wait out the timeout, so they shorten it: what they check is that it is kept.
+    @mock.patch.object(statusline, 'WRAPPED_TIMEOUT_S', 0.2)
     def test_slow_wrapped_command_gives_up_and_limits_are_written(self):
         self.wrap('sleep 5')
         start = time.monotonic()
@@ -158,12 +160,30 @@ class StatuslineTest(TempConfig):
         self.assertEqual(out, '')
         self.assertEqual(self.limits()['five_hour']['resets_at'], 1792868400)
 
+    @mock.patch.object(statusline, 'WRAPPED_TIMEOUT_S', 0.2)
     def test_slow_wrapped_child_holding_the_pipe_gives_up(self):
         self.wrap('sleep 5; echo late')
         start = time.monotonic()
         out = statusline.main('{}', self.env)
         self.assertLess(time.monotonic() - start, 3)
         self.assertEqual(out, '')
+
+    @mock.patch.object(statusline, 'WRAPPED_TIMEOUT_S', 0.2)
+    def test_slow_wrapped_command_leaves_no_child_running(self):
+        pid_file = self.config / 'wrapped.pid'
+        self.wrap("sleep 30 & echo $! > '%s'; wait" % pid_file)
+        self.assertEqual(statusline.main('{}', self.env), '')
+        child = int(pid_file.read_text(encoding='utf-8'))
+        # A killed orphan is reaped by init, not by us: wait for that, briefly.
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            if time.monotonic() > deadline:
+                self.fail('the wrapped command\'s sleep outlived the timeout')
+            time.sleep(0.05)
 
     def test_wrapped_command_nonzero_exit_still_returns_its_output(self):
         self.wrap('printf partial; exit 3')

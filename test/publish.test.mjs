@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,10 +55,14 @@ test('the PR title comes with a shell-quoted form that sh never expands (SECOND-
   assert.equal(result.status, 'ready');
   assert.equal(result.pr.title, `e: ${summary}`);
   const dir = mkdtempSync(join(tmpdir(), 'temper-title-'));
-  const out = execFileSync('sh', ['-c', `printf '%s' ${result.pr.title_shell}`], { cwd: dir, env: passedEnv(), encoding: 'utf8' });
-  assert.equal(out, result.pr.title);
-  assert.equal(existsSync(join(dir, 'PWNED')), false);
-  assert.equal(existsSync(join(dir, 'PWNED2')), false);
+  try {
+    const out = execFileSync('sh', ['-c', `printf '%s' ${result.pr.title_shell}`], { cwd: dir, env: passedEnv(), encoding: 'utf8' });
+    assert.equal(out, result.pr.title);
+    assert.equal(existsSync(join(dir, 'PWNED')), false);
+    assert.equal(existsSync(join(dir, 'PWNED2')), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('the run skill passes the shell-quoted title, never the raw title in double quotes', () => {

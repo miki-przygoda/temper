@@ -10,7 +10,6 @@ fails loudly: on any error the script prints nothing and exits 0.
 
 import json
 import os
-import subprocess
 import sys
 import time
 
@@ -52,12 +51,30 @@ def _record_limits(stdin_text, state):
 
 
 def _run_wrapped(command, stdin_text):
+    # Imported here: a refresh with no wrapped command never needs them, and they take milliseconds to load.
+    import signal
+    import subprocess
+
+    # Its own process group, so a timeout ends the command's children too, not only the shell:
+    # otherwise every slow refresh leaves them running.
     try:
-        result = subprocess.run(command, shell=True, input=stdin_text, capture_output=True,
-                                text=True, timeout=WRAPPED_TIMEOUT_S)
-    except (subprocess.TimeoutExpired, OSError, ValueError):
+        proc = subprocess.Popen(command, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, start_new_session=True)
+    except (OSError, ValueError):
         return ''
-    return result.stdout or ''
+    try:
+        out, _err = proc.communicate(stdin_text, timeout=WRAPPED_TIMEOUT_S)
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        try:
+            if hasattr(os, 'killpg'):
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+        except OSError:
+            pass
+        proc.communicate()
+        return ''
+    return out or ''
 
 
 def main(stdin_text, env):

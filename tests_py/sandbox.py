@@ -85,8 +85,33 @@ class GitSandbox(unittest.TestCase):
         self.git(repo, 'commit', '-q', '--no-gpg-sign', '-m', message)
         return self.git(repo, 'rev-parse', 'HEAD')
 
+    # remote() builds the same three repos for most tests: the first build is kept per class (and
+    # per default branch and commit count, which name its file) and later calls copy it.
+    _remotes = None
+
     def remote(self, default='main'):
         """A bare origin whose default branch is `default`, and the user's clone of it."""
+        cls = type(self)
+        if cls._remotes is None:
+            cls._remotes = {}
+        key = (default, self.n)
+        names = ('origin.git', 'seed', 'repo')
+        if key in cls._remotes:
+            for name in names:
+                shutil.copytree(cls._remotes[key] / name, self.tmp / name, symlinks=True)
+            self.n += 1
+            for name in ('seed', 'repo'):
+                self.git(self.tmp / name, 'remote', 'set-url', 'origin', str(self.tmp / 'origin.git'))
+            return self.tmp / 'repo', self.tmp / 'origin.git'
+        repo, origin = self._build_remote(default)
+        template = Path(tempfile.mkdtemp(prefix='temper-remote-'))
+        cls.addClassCleanup(shutil.rmtree, template, ignore_errors=True)
+        for name in names:
+            shutil.copytree(self.tmp / name, template / name, symlinks=True)
+        cls._remotes[key] = template
+        return repo, origin
+
+    def _build_remote(self, default):
         origin = self.tmp / 'origin.git'
         seed = self.tmp / 'seed'
         self.git(self.tmp, 'init', '-q', '--bare', '-b', default, str(origin))
