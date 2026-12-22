@@ -17,13 +17,12 @@ import re
 import shutil
 import stat
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from temper_paths import settings_path, state_dir  # noqa: E402
+from temper_paths import settings_path, state_dir, write_atomic  # noqa: E402
 
 STATUSLINE_NAME = 'temper_statusline.py'
 
@@ -71,20 +70,7 @@ def _write_atomic(path, text):
 
 
 def _replace_file(path, text):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix='.' + path.name + '-', suffix='.tmp', dir=str(path.parent))
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
-            handle.write(text)
-        if path.exists():
-            shutil.copymode(str(path), tmp)
-        os.replace(tmp, str(path))
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    write_atomic(path, text, keep_mode=True)
 
 
 def _backup(source, backup):

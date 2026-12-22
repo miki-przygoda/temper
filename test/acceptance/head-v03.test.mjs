@@ -4,24 +4,18 @@
 // reads them. A test that fails because of the product is skipped with "acceptance-failing: <id>".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { flat, section } from '../text.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
-const flat = (s) => s.replace(/\s+/g, ' ');
 
 const PLAN = read('skills/plan/SKILL.md');
 const CLEANUP = read('skills/cleanup/SKILL.md');
 const RUN = read('skills/run/SKILL.md');
 
-const section = (text, start, end) => {
-  const i = text.indexOf(start);
-  assert.ok(i >= 0, `section ${start}`);
-  const j = end ? text.indexOf(end, i + start.length) : -1;
-  return text.slice(i, j >= 0 ? j : undefined);
-};
 
 // The plan's "how to write a task" text: the `Owns:` steps under each task's heading.
 const PLAN_TASK = flat(section(PLAN, '## 1. Write the plan', '## 2. Generate args.json'));

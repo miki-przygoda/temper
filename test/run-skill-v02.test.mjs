@@ -2,17 +2,10 @@
 // head's side). The head follows skills/run/SKILL.md, so these tests read it as a file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { flat, read, section as rawSection } from './text.mjs';
 
-const RUN = readFileSync(fileURLToPath(new URL('../skills/run/SKILL.md', import.meta.url)), 'utf8');
-const flat = (s) => s.replace(/\s+/g, ' ');
-const section = (start, end) => {
-  const i = RUN.indexOf(start);
-  assert.ok(i >= 0, `section ${start}`);
-  const j = end ? RUN.indexOf(end, i + start.length) : -1;
-  return flat(RUN.slice(i, j >= 0 ? j : undefined));
-};
+const RUN = read('skills/run/SKILL.md');
+const section = (start, end) => flat(rawSection(RUN, start, end));
 const STAGE3 = () => section('## Stage 3', '## Blocked items');
 const STAGE4 = () => section('## Stage 4', '## Stage 5');
 const STAGE5 = () => section('## Stage 5', '## Status and the board');

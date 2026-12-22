@@ -12,7 +12,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import time
 
 VERSION = '0.1.0'
@@ -37,17 +36,7 @@ def _write_limits(state, rate_limits):
         'five_hour': rate_limits.get('five_hour'),
         'seven_day': rate_limits.get('seven_day'),
     }
-    fd, tmp = tempfile.mkstemp(prefix='.limits-', suffix='.tmp', dir=str(state))
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
-            json.dump(data, handle)
-        os.replace(tmp, str(state / 'limits.json'))
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    temper_paths.write_atomic(state / 'limits.json', json.dumps(data))
 
 
 def _record_limits(stdin_text, state):

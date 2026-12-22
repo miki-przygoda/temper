@@ -39,6 +39,8 @@ class SyncError(Exception):
     pass
 
 
+# An intended copy (cleanup_check.py, done_tasks.py, host_sync.py): each script runs alone, some
+# from stdin over ssh or under `python3 -I`, so none can import a shared helper.
 def _git(repo, *args):
     return subprocess.run(['git', '-C', repo, *args], check=False, capture_output=True, text=True)
 

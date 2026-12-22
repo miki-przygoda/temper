@@ -3,17 +3,8 @@
 // behaviour lines and the v1 log's reopened items.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { flat, read, section } from './text.mjs';
 
-const read = (p) => readFileSync(fileURLToPath(new URL(`../${p}`, import.meta.url)), 'utf8');
-const flat = (s) => s.replace(/\s+/g, ' ');
-const section = (text, start, end) => {
-  const i = text.indexOf(start);
-  assert.ok(i >= 0, `section ${start}`);
-  const j = text.indexOf(end, i + start.length);
-  return text.slice(i, j >= 0 ? j : undefined);
-};
 
 const README = read('README.md');
 const DESIGN = read('docs/specs/2026-10-24-temper-design.md');

@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from tests_py.acceptance.test_git_safety import GitSandbox
+from tests_py.sandbox import stub_ssh
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 CLEANUP = ROOT / 'scripts' / 'cleanup_check.py'
@@ -224,24 +225,7 @@ class TestWorktrees(GitSandbox):
 
     def _stub_ssh(self):
         """A stand-in for ssh on PATH: it drops the options and host and runs the command locally."""
-        bin_dir = self.tmp / 'bin'
-        bin_dir.mkdir()
-        stub = bin_dir / 'ssh'
-        stub.write_text(
-            '#!/bin/sh\n'
-            'while [ $# -gt 1 ]; do\n'
-            '  case "$1" in\n'
-            '    -G) exit 0 ;;\n'
-            '    -o|-p|-l|-i) shift 2 ;;\n'
-            '    -*) shift ;;\n'
-            '    *) break ;;\n'
-            '  esac\n'
-            'done\n'
-            'shift\n'
-            'exec sh -c "$*"\n',
-            encoding='utf-8')
-        stub.chmod(0o755)
-        return dict(self.env, PATH=f'{bin_dir}:{self.env["PATH"]}'), None
+        return stub_ssh(self.tmp, self.env), None
 
     def _host(self):
         """The user's repo, a host clone of the same origin, and env with stub ssh and git log."""

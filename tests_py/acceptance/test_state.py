@@ -21,6 +21,7 @@ import unittest
 from pathlib import Path
 
 from tests_py.env import passed_env
+from tests_py.sandbox import copy_plugin
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 SETUP_SKILL = (ROOT / 'skills' / 'setup' / 'SKILL.md').read_text(encoding='utf-8')
@@ -83,8 +84,7 @@ class Sandbox(unittest.TestCase):
         """The plugin as Claude Code caches it: a versioned directory that the next update replaces."""
         dest = self.tmp / 'plugins' / 'cache' / 'temper' / 'temper' / version
         if not dest.exists():
-            shutil.copytree(str(ROOT), str(dest), ignore=shutil.ignore_patterns(
-                '.git', 'node_modules', '__pycache__', 'test', 'tests_py'))
+            copy_plugin(dest)
             if version != '0.1.0':
                 script = dest / 'statusline' / 'temper_statusline.py'
                 text = script.read_text(encoding='utf-8')

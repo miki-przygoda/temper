@@ -35,6 +35,8 @@ import re
 import subprocess
 import sys
 
+# An intended copy (cleanup_check.py, done_tasks.py, host_sync.py): each script runs alone, some
+# from stdin over ssh or under `python3 -I`, so none can import a shared helper.
 def _git(repo, *args):
     return subprocess.run(
         ['git', '-C', repo, *args],
@@ -232,13 +234,9 @@ def _merge_attr_reasons(repo, head, commits):
     """Paths changed on <head> (or by <commits>) that a `merge` attribute covers: a merge
     driver (`union`, `ours`, a configured one) can discard a side's changes, so a no-op merge
     proves nothing there. Returns [(path, attribute value)]; None when git fails."""
-    paths = set()
-    for c in commits:
-        proc = _git(repo, 'diff-tree', '-r', '--no-renames', '--root', '--name-only', '-z',
-                    '--no-commit-id', c)
-        if proc.returncode != 0:
-            return None
-        paths.update(x for x in proc.stdout.split('\0') if x)
+    paths = _paths_of(repo, commits)
+    if paths is None:
+        return None
     if not paths:
         return []
     covered = []
