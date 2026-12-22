@@ -273,14 +273,18 @@ class HookAcceptance(HookSandbox):
         # Unreadable preferences.md.
         self.write_prefs(self.config, 'on')
         os.chmod(str(prefs), 0)
-        if not os.access(str(prefs), os.R_OK):
+        with self.subTest('unreadable preferences.md'):
+            if os.access(str(prefs), os.R_OK):
+                self.skipTest('mode 0 is still readable here (root): not checked')
             for data in (prompt, keyword):
                 self.assert_not_blocking(*self.run_hook(data)[:2])
         os.chmod(str(prefs), 0o600)
 
         # Unreadable state directory.
         os.chmod(str(state), 0)
-        if not os.access(str(state), os.R_OK | os.X_OK):
+        with self.subTest('unreadable state directory'):
+            if os.access(str(state), os.R_OK | os.X_OK):
+                self.skipTest('mode 0 is still readable here (root): not checked')
             for data in (prompt, keyword):
                 self.assert_not_blocking(*self.run_hook(data)[:2])
         os.chmod(str(state), 0o700)

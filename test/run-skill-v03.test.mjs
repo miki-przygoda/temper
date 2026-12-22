@@ -8,12 +8,10 @@ const RUN = read('skills/run/SKILL.md');
 const section = (start, end) => flat(rawSection(RUN, start, end));
 const STAGE3 = () => section('## Stage 3', '## Blocked items');
 const NOT_TASKS = () => section("### Ids that aren't tasks", '## Stage 4');
-const STAGE4 = () => section('## Stage 4', '## Stage 5');
 
 test('SKILLS-PACKAGING-34 the run skill bumps attempt on every build resume and saves it', () => {
-  const s3 = STAGE3();
-  assert.match(s3, /`attempt`: `0` on the first launch[^.]*one more than the last launch's on every resume/);
-  assert.match(s3, /Save `attempt` in `args\.json`/);
+  // The words of the attempt line are HEAD-07's (acceptance/head-v03).
+  assert.match(STAGE3(), /Save `attempt` in `args\.json`/);
 });
 
 test('SKILLS-PACKAGING-35 a phase that returns blocked with a reason is a blocked item, its reason data', () => {
@@ -31,8 +29,4 @@ test('the run skill resumes a checkpoint block with attempt bumped, so the check
   assert.match(bullet, /attempt/);
   assert.match(bullet, /runs (again|live)/);
   assert.match(bullet, /without a `Temper-Task` trailer/);
-});
-
-test('the part-fix attempt line keeps its words', () => {
-  assert.match(STAGE4(), /`attempt`: `0` on the first launch of `part: "fix"`, and one more than the last launch's on every resume of it/);
 });

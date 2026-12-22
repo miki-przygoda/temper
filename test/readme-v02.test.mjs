@@ -19,11 +19,8 @@ test("the README's known issues list only what v0.2 left open", () => {
   assert.match(known, /never by editing a generated script/);
 });
 
-test('the README says what ends an overnight run, and the stages name sweeps', () => {
-  const night = flat(section(README, '## Overnight runs', '\n## '));
-  assert.match(night, /every agent belongs to the head's session/i);
-  assert.match(night, /closing (that|the head's) session ends the run/i);
-  assert.match(night, /build host/);
+// What ends an overnight run is HEAD-20's (acceptance/head-v02.test.mjs).
+test('the README stages name sweeps', () => {
   assert.match(flat(section(README, '## The stages', '\n## ')), /`sweeps: 1`/);
 });
 

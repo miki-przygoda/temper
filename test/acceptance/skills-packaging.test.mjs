@@ -13,7 +13,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { flat, frontBlock, section } from '../text.mjs';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -190,7 +190,7 @@ test('SKILLS-PACKAGING-02 installing temper from this marketplace installs super
   assert.match(setup, /Do nothing else until it is installed/);
 
   if (!hasClaude || !NETWORK) {
-    t.diagnostic('claude is not on PATH or TEMPER_ACCEPTANCE_NETWORK is not 1: the live install was not run');
+    t.skip('claude is not on PATH or TEMPER_ACCEPTANCE_NETWORK is not 1: the live install was not run');
     return;
   }
   // The real CLI: install temper alone, and superpowers comes with it; both are enabled and temper loads.
@@ -219,7 +219,7 @@ test('SKILLS-PACKAGING-03 the README adds the marketplace, then installs temper@
   assert.ok(market.plugins.some((p) => p.name === 'temper' && p.source === './'));
 
   if (!hasClaude || !NETWORK) {
-    t.diagnostic('claude is not on PATH or TEMPER_ACCEPTANCE_NETWORK is not 1: the live install was not run');
+    t.skip('claude is not on PATH or TEMPER_ACCEPTANCE_NETWORK is not 1: the live install was not run');
     return;
   }
   // The README's steps, with this checkout as the marketplace, in a throwaway config.
@@ -264,7 +264,7 @@ test('SKILLS-PACKAGING-04 claude plugin validate --strict passes, with author de
   assert.ok(words.length >= 40, `README has ${words.length} words`);
 
   if (!hasClaude) {
-    t.diagnostic('claude is not on PATH: validate was not run');
+    t.skip('claude is not on PATH: validate was not run');
     return;
   }
   const sb = claudeSandbox(t);
