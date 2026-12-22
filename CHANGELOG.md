@@ -2,6 +2,10 @@
 
 0.2 and 0.3 have their full record in `docs/temper/v0-2/` and `docs/temper/v0-3/` (spec, plan, log and PR body), and the design changes up to 0.3.1 are the amendments (A1 to A34) in `docs/specs/2026-10-24-temper-design.md`. From 0.3.1 on, this file is the record.
 
+## Unreleased
+
+- **A slow wrapped statusline no longer leaves processes behind, and is given up on after 2 s whatever it leaves running.** On a timeout only the `/bin/sh` was killed, so a compound command's children kept running and every slow refresh added more (SECOND-SAFETY-9). The command now runs in a process group of its own, in the caller's session, so it keeps the controlling terminal (`stty size </dev/tty` works). The timeout kills the whole group and then closes the pipes rather than wait on them, so a child that left the group with the command's stdout open no longer holds the statusline past its budget. The group sits in the terminal's background, so `SIGTTOU` is ignored there: setting terminal modes (uutils `stty size` does) goes ahead as before instead of stopping the command.
+
 ## 0.4.4 (17 Dec 2026)
 
 - **The statusline works from a config path with a `'` in it.** `install_statusline.py` wrote `python3 '<path>'` with the path unescaped, so a quote in it gave a command the shell couldn't parse (and the rest of the path was read as shell). Each `'` is now escaped as `shlex.quote` does; any other path gives the same command as before.

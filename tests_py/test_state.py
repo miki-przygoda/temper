@@ -2,7 +2,9 @@ import importlib.util
 import json
 import os
 import shutil
+import signal
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -184,6 +186,68 @@ class StatuslineTest(TempConfig):
             if time.monotonic() > deadline:
                 self.fail('the wrapped command\'s sleep outlived the timeout')
             time.sleep(0.05)
+
+    @mock.patch.object(statusline, 'WRAPPED_TIMEOUT_S', 0.2)
+    def test_slow_wrapped_command_gives_up_despite_a_detached_child_on_its_stdout(self):
+        # A child in a session of its own is outside the process group the timeout kills, and it
+        # keeps the wrapped command's stdout open: giving up must not wait for it.
+        holder = self.config / 'holder.py'
+        pid_file = self.config / 'holder.pid'
+        holder.write_text(
+            'import os, sys, time\n'
+            'os.setsid()\n'
+            'with open(sys.argv[1] + ".tmp", "w") as f:\n'
+            '    f.write(str(os.getpid()))\n'
+            'os.rename(sys.argv[1] + ".tmp", sys.argv[1])\n'
+            'time.sleep(8)\n', encoding='utf-8')
+        self.wrap("'%s' '%s' '%s' &" % (sys.executable, holder, pid_file))
+        start = time.monotonic()
+        try:
+            out = statusline.main('{}', self.env)
+            took = time.monotonic() - start
+        finally:
+            # Before tearDown removes the pid file's directory.
+            self._kill_pid_in(pid_file)
+        self.assertLess(took, 3)
+        self.assertEqual(out, '')
+
+    def _kill_pid_in(self, pid_file):
+        deadline = time.monotonic() + 5
+        while not pid_file.is_file() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        try:
+            os.kill(int(pid_file.read_text(encoding='utf-8')), signal.SIGKILL)
+        except (OSError, ValueError):
+            pass
+
+    def test_wrapped_command_keeps_the_controlling_terminal(self):
+        try:
+            import fcntl
+            import pty
+            import termios
+            master, slave = pty.openpty()
+        except (ImportError, OSError) as e:
+            self.skipTest('no pty here: %s' % e)
+        if shutil.which('stty') is None:
+            os.close(master)
+            os.close(slave)
+            self.skipTest('no stty here')
+        self.addCleanup(os.close, master)
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 132, 0, 0))
+        slave_name = os.ttyname(slave)
+        os.close(slave)
+
+        def take_the_pty():
+            # A session leader with no terminal that opens a tty gets it as its controlling terminal.
+            os.close(os.open(slave_name, os.O_RDWR))
+
+        self.wrap('stty size </dev/tty')
+        result = subprocess.run(
+            [sys.executable, str(ROOT / 'statusline' / 'temper_statusline.py')],
+            input='{}', capture_output=True, text=True, timeout=10,
+            start_new_session=True, preexec_fn=take_the_pty, env=passed_env(self.env))
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(), '40 132')
 
     def test_wrapped_command_nonzero_exit_still_returns_its_output(self):
         self.wrap('printf partial; exit 3')

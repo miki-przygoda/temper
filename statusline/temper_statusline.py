@@ -56,23 +56,44 @@ def _run_wrapped(command, stdin_text):
     import subprocess
 
     # Its own process group, so a timeout ends the command's children too, not only the shell:
-    # otherwise every slow refresh leaves them running.
+    # otherwise every slow refresh leaves them running. A group, not a session: a new session
+    # would lose the controlling terminal that commands like `stty size </dev/tty` read. The
+    # group is in the terminal's background, where setting its modes or writing to it would stop
+    # the command with SIGTTOU (uutils `stty size` does both) until the timeout; ignored, they go
+    # ahead as they did when the command ran in the caller's own group.
+    group = {}
+    if hasattr(os, 'setpgrp'):
+        def _own_group():
+            os.setpgrp()
+            signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+        group = {'preexec_fn': _own_group}
     try:
         proc = subprocess.Popen(command, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, start_new_session=True)
-    except (OSError, ValueError):
+                                stderr=subprocess.PIPE, text=True, **group)
+    except (OSError, ValueError, subprocess.SubprocessError):
         return ''
     try:
         out, _err = proc.communicate(stdin_text, timeout=WRAPPED_TIMEOUT_S)
     except (subprocess.TimeoutExpired, OSError, ValueError):
         try:
-            if hasattr(os, 'killpg'):
+            if group and hasattr(os, 'killpg'):
                 os.killpg(proc.pid, signal.SIGKILL)
             else:
                 proc.kill()
         except OSError:
             pass
-        proc.communicate()
+        # Never wait for the pipes: a child that left the group (setsid, a daemon) may hold them
+        # open for as long as it likes. The shell itself was killed, so reaping it is quick.
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                if pipe is not None:
+                    pipe.close()
+            except Exception:
+                pass
+        try:
+            proc.wait(timeout=0.5)
+        except Exception:
+            pass
         return ''
     return out or ''
 
