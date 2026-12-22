@@ -221,33 +221,58 @@ class StatuslineTest(TempConfig):
             pass
 
     def test_wrapped_command_keeps_the_controlling_terminal(self):
+        # The script runs in a pty.fork() child: a session leader with the pty as its controlling
+        # terminal, as Claude Code's statusline has its terminal. (Opening a tty as a session
+        # leader gives it one on Linux but not on macOS; pty.fork() does on both.)
         try:
             import fcntl
             import pty
+            import select
             import termios
-            master, slave = pty.openpty()
-        except (ImportError, OSError) as e:
+        except ImportError as e:
             self.skipTest('no pty here: %s' % e)
         if shutil.which('stty') is None:
-            os.close(master)
-            os.close(slave)
             self.skipTest('no stty here')
-        self.addCleanup(os.close, master)
-        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 132, 0, 0))
-        slave_name = os.ttyname(slave)
-        os.close(slave)
-
-        def take_the_pty():
-            # A session leader with no terminal that opens a tty gets it as its controlling terminal.
-            os.close(os.open(slave_name, os.O_RDWR))
-
         self.wrap('stty size </dev/tty')
-        result = subprocess.run(
-            [sys.executable, str(ROOT / 'statusline' / 'temper_statusline.py')],
-            input='{}', capture_output=True, text=True, timeout=10,
-            start_new_session=True, preexec_fn=take_the_pty, env=passed_env(self.env))
-        self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout.strip(), '40 132')
+        input_file = self.config / 'input.json'
+        input_file.write_text('{}', encoding='utf-8')
+        argv = [sys.executable, str(ROOT / 'statusline' / 'temper_statusline.py')]
+        env = passed_env(self.env)
+        try:
+            pid, master = pty.fork()
+        except OSError as e:
+            self.skipTest('no pty here: %s' % e)
+        if pid == 0:
+            try:
+                # Set before the exec, so the size is there before anything reads it.
+                fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 132, 0, 0))
+                fd = os.open(str(input_file), os.O_RDONLY)
+                os.dup2(fd, 0)
+                os.close(fd)
+                os.execve(argv[0], argv, env)
+            finally:
+                os._exit(127)
+        output = b''
+        deadline = time.monotonic() + 10
+        try:
+            while time.monotonic() < deadline:
+                ready, _, _ = select.select([master], [], [], 0.1)
+                if not ready:
+                    continue
+                try:
+                    chunk = os.read(master, 1024)
+                except OSError:  # EIO on Linux once the child has gone
+                    break
+                if not chunk:
+                    break
+                output += chunk
+        finally:
+            os.close(master)
+            if time.monotonic() >= deadline:
+                os.kill(pid, signal.SIGKILL)
+            _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0)
+        self.assertEqual(output.decode('utf-8', 'replace').strip(), '40 132')
 
     def test_wrapped_command_nonzero_exit_still_returns_its_output(self):
         self.wrap('printf partial; exit 3')
