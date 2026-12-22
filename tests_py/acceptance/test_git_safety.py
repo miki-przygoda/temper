@@ -66,6 +66,11 @@ class GitSandbox(sandbox.GitSandbox):
         self.assertTrue(all(isinstance(r, str) and r.strip() for r in out['reasons']), raw)
         return out['reasons']
 
+    def git_rc(self, cwd, *args):
+        # git()'s exit code, for a check that answers through it: git() returns stdout.
+        return subprocess.run(['git', '-C', str(cwd), *args], env=self.env, capture_output=True,
+                              check=False, timeout=60).returncode
+
     def feature(self, repo, branch='temper/e/a', commits=1):
         self.git(repo, 'checkout', '-q', '-b', branch)
         for i in range(commits):
@@ -135,8 +140,7 @@ class TestGitSafety(GitSandbox):
         self.git(repo, 'push', '-q', '-u', 'origin', 'temper/e/gone')
         self.git(origin, 'branch', '-q', '-D', 'temper/e/gone')
         self.assertEqual(self.git(origin, 'branch', '--list', 'temper/e/gone'), '')
-        self.assertNotEqual(
-            self.git(origin, 'merge-base', '--is-ancestor', tip, 'main', check=False), 0)
+        self.assertEqual(self.git_rc(origin, 'merge-base', '--is-ancestor', tip, 'main'), 1)
         self.assert_not_ok(repo, 'temper/e/gone')
         self.assertTrue(self.git(repo, 'branch', '--list', 'temper/e/gone'))
 
@@ -199,9 +203,8 @@ class TestGitSafety(GitSandbox):
         self.git(repo, 'update-ref', 'refs/remotes/origin/trunk', before)
         self.assertEqual(self.git(repo, 'branch', '-r', '--list', 'origin/temper/e'), '',
                          'the branch itself has no remote ref')
-        self.assertNotEqual(
-            self.git(repo, 'merge-base', '--is-ancestor', tip, 'refs/remotes/origin/trunk',
-                     check=False), 0)
+        self.assertEqual(
+            self.git_rc(repo, 'merge-base', '--is-ancestor', tip, 'refs/remotes/origin/trunk'), 1)
         self.assert_ok(repo, 'temper/e')
 
     def test_GIT_SAFETY_07_unmerged_branch_equal_to_its_remote_ref_is_ok(self):
@@ -209,8 +212,7 @@ class TestGitSafety(GitSandbox):
         tip = self.feature(repo, 'temper/e', commits=2)
         self.git(repo, 'push', '-q', 'origin', 'temper/e')
         self.assertEqual(self.git(repo, 'rev-parse', 'origin/temper/e'), tip)
-        self.assertNotEqual(
-            self.git(repo, 'merge-base', '--is-ancestor', tip, 'origin/main', check=False), 0)
+        self.assertEqual(self.git_rc(repo, 'merge-base', '--is-ancestor', tip, 'origin/main'), 1)
         self.assert_ok(repo, 'temper/e')
 
     def test_GIT_SAFETY_08_commits_on_neither_the_default_branch_nor_the_remote_ref(self):
