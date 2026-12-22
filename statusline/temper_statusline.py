@@ -59,8 +59,11 @@ def _run_wrapped(command, stdin_text):
     # otherwise every slow refresh leaves them running. A group, not a session: a new session
     # would lose the controlling terminal that commands like `stty size </dev/tty` read. The
     # group is in the terminal's background, where setting its modes or writing to it would stop
-    # the command with SIGTTOU (uutils `stty size` does both) until the timeout; ignored, they go
-    # ahead as they did when the command ran in the caller's own group.
+    # the command with SIGTTOU (uutils `stty size` does both) until the timeout. SIGTTOU is
+    # ignored here, which holds for a command the shell execs directly: it goes ahead as it did
+    # in the caller's own group. A shell resets SIGTTOU to default in the commands it forks
+    # (macOS /bin/sh and zsh do), so a compound command that sets terminal modes may still stop
+    # and wait out the timeout.
     group = {}
     if hasattr(os, 'setpgrp'):
         def _own_group():
