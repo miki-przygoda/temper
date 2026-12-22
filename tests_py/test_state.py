@@ -152,7 +152,17 @@ class StatuslineTest(TempConfig):
         text = json.dumps({'cwd': '/x'})
         self.assertEqual(statusline.main(text, self.env), text)
 
-    # The give-up tests wait out the timeout, so they shorten it: what they check is that it is kept.
+    def test_slow_wrapped_command_gets_the_documented_2_s(self):
+        # Unpatched: _run_wrapped waits the real budget (2 s, README and CHANGELOG) and no longer.
+        self.wrap('sleep 5')
+        start = time.monotonic()
+        out = statusline.main('{}', self.env)
+        took = time.monotonic() - start
+        self.assertEqual(out, '')
+        self.assertGreaterEqual(took, 1.95)
+        self.assertLess(took, 3.5)
+
+    # The other give-up tests shorten the timeout: what they check is that it is kept.
     @mock.patch.object(statusline, 'WRAPPED_TIMEOUT_S', 0.2)
     def test_slow_wrapped_command_gives_up_and_limits_are_written(self):
         self.wrap('sleep 5')
@@ -176,13 +186,11 @@ class StatuslineTest(TempConfig):
         self.wrap("sleep 30 & echo $! > '%s'; wait" % pid_file)
         self.assertEqual(statusline.main('{}', self.env), '')
         child = int(pid_file.read_text(encoding='utf-8'))
-        # A killed orphan is reaped by init, not by us: wait for that, briefly.
+        # The sleep is an orphan, not our child: we can't wait for it, and whether anything reaps
+        # it depends on the PID 1 we run under. Dead is enough: gone, or a zombie (ps state Z),
+        # which kill(pid, 0) can't tell from running.
         deadline = time.monotonic() + 5
-        while True:
-            try:
-                os.kill(child, 0)
-            except ProcessLookupError:
-                break
+        while not self._dead(child):
             if time.monotonic() > deadline:
                 self.fail('the wrapped command\'s sleep outlived the timeout')
             time.sleep(0.05)
@@ -210,6 +218,13 @@ class StatuslineTest(TempConfig):
             self._kill_pid_in(pid_file)
         self.assertLess(took, 3)
         self.assertEqual(out, '')
+
+    @staticmethod
+    def _dead(pid):
+        # ps on Linux and macOS alike: no row (exit 1) once it is gone, state Z while a zombie.
+        r = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True, env=passed_env())
+        return r.returncode != 0 or r.stdout.strip().startswith('Z')
 
     def _kill_pid_in(self, pid_file):
         deadline = time.monotonic() + 5
